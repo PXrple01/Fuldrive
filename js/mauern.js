@@ -34,7 +34,7 @@ void main(){
   float ao = mix(1., r.z, .75 * smoothstep(90., 20., weit)), staerke = s.z * smoothstep(110., 20., weit); vec3 rn = r * 2. - 1.;
   vec3 quer = flach ? vec3(1., 0., 0.) : vec3(N.z, 0., -N.x), n = normalize(N + (quer * rn.x + (flach ? vec3(0., 0., -1.) : vec3(0., 1., 0.)) * rn.y) * staerke * .8);
   vec2 lk = lichtkarte(m + vec2(N.x, -N.z) * 1.3);
-  float so = max(dot(n, uSonne), 0.) * smoothstep(-.5, .5, hoch + .4 - lk.x);
+  float so = max(dot(n, uSonne), 0.); if (so > 0.) so *= sonnig(vWelt, N, smoothstep(-.5, .5, hoch + .4 - lk.x));
   vec3 l = SONNENLICHT * so + (HIMMELSLICHT * (.75 + .5 * n.y) + vec3(.165, .150, .125) * (.6 - .4 * n.y)) * (.62 + .38 * lk.y) * ao * (.70 + .30 * smoothstep(0., .9, hoch));
   bild = ausgabe(dunst(c * l, vWelt));
 }`;
@@ -47,7 +47,7 @@ void main(){
   a = max(a, reihe(u / 1.8, fu / 1.8, 0., .028)); a = max(a, reihe(u / .125, fu / .125, 0., .115) * streifen(v, fv, .10, ${GELAENDER.toFixed(2)}));
   if (a < .04) discard;
   vec3 k = vSaat < .55 ? vec3(.30, .32, .33) : vSaat < .8 ? vec3(.055, .06, .065) : vec3(.05, .10, .075);
-  vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float s = smoothstep(1.8, .3, lk.x);
+  vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float s = sonnig(vWelt, uSonne, smoothstep(1.8, .3, lk.x));
   bild = ausgabe(dunst(k * (SONNENLICHT * s * (.35 + .4 * abs(dot(normalize(vN), uSonne))) + HIMMELSLICHT + .10), vWelt)); bild.a = a;
 }`;
 

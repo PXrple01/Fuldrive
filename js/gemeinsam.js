@@ -16,6 +16,7 @@ export const werte = {                            // Werte, die alle Shader teil
   tKacheln: { value: null }, tKachelnr: { value: null }, tRauschen: { value: null },
   tStoff: { value: null }, tRelief: { value: null }, tBau: { value: null }, tBauRelief: { value: null }, tFarben: { value: null },
   uSonne: { value: SONNE }, uZeit: { value: 0 }, uDunst: { value: 9000 },
+  tSonne1: { value: null }, tSonne2: { value: null }, uSonne1: { value: new THREE.Matrix4() }, uSonne2: { value: new THREE.Matrix4() }, uSonnenbild: { value: new THREE.Vector3(.07, .27, 0) },   // Tiefenbilder aus Sicht der Sonne, siehe sonne.js
 };
 
 export const GLSL_GEMEINSAM = /* glsl */`
@@ -27,11 +28,14 @@ uniform highp sampler2D tKachelnr;
 uniform sampler2DArray tKacheln, tStoff, tRelief, tBau, tBauRelief, tFarben;
 uniform vec3 uSonne;
 uniform float uZeit, uDunst;
+uniform highp sampler2DShadow tSonne1, tSonne2;
+uniform mat4 uSonne1, uSonne2;
+uniform vec3 uSonnenbild;                          // Meter je Punkt (nah, weit), 1 = Bilder sind da
 
 const vec2 ECKE = vec2(${KARTE.links}., ${KARTE.unten}.), GROESSE = vec2(${KARTE.breit}., ${KARTE.hoch}.);
 const float GROB = ${KARTE.grob}.;
 const vec3 SONNENLICHT = vec3(1.36, 1.26, 1.06);
-const vec3 HIMMELSLICHT = vec3(.17, .215, .32);
+const vec3 HIMMELSLICHT = vec3(.235, .275, .355);
 
 float zufall(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 57.31); }
 
@@ -81,6 +85,21 @@ vec3 baurelief(float lage, vec2 uv){ return texture(tBauRelief, vec3(uv, lage)).
 vec2 lichtkarte(vec2 m){
   vec2 uv = clamp(kartenUV(m), .0005, .9995);
   return vec2(texture(tSchatten, uv).r * 51., texture(tHimmel, uv).r);
+}
+
+// Scheint an der Stelle w die Sonne (1) oder liegt sie im Schatten (0)? N: Richtung der Fläche, grob: Wert aus der Licht-Karte für die Ferne
+float schattenbild(highp sampler2DShadow t, vec3 p, float s){
+  return .25 * (textureLod(t, p + vec3(-.75, -.30, 0.) * s, 0.) + textureLod(t, p + vec3(.30, -.75, 0.) * s, 0.) + textureLod(t, p + vec3(.75, .30, 0.) * s, 0.) + textureLod(t, p + vec3(-.30, .75, 0.) * s, 0.));
+}
+float sonnig(vec3 w, vec3 N, float grob){
+  if (uSonnenbild.z < .5) return grob;
+  float schraeg = .35 + 1.5 * sqrt(max(0., 1. - pow(dot(N, uSonne), 2.)));
+  vec3 p = (uSonne2 * vec4(w + (N * schraeg + uSonne * .5) * uSonnenbild.y, 1.)).xyz; vec2 r = abs(p.xy * 2. - 1.); float g = 1. - smoothstep(.84, .98, max(r.x, r.y));
+  if (g <= 0.) return grob;
+  vec3 q = (uSonne1 * vec4(w + (N * schraeg + uSonne * .5) * uSonnenbild.x, 1.)).xyz; r = abs(q.xy * 2. - 1.); float n = 1. - smoothstep(.86, .98, max(r.x, r.y)), s = 0.;
+  if (n < 1.) s = schattenbild(tSonne2, p, 1. / float(textureSize(tSonne2, 0).x));
+  if (n > 0.) s = mix(s, schattenbild(tSonne1, q, 1. / float(textureSize(tSonne1, 0).x)), n);
+  return mix(grob, s, g);
 }
 
 // Kantenglättung durch Rechnen: Wie viel vom Streifen a…b (Wiederholung alle 1) liegt im Bildpunkt der Breite w?

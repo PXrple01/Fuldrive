@@ -205,17 +205,18 @@ export class Fuhrpark {
   // Ein geparktes Auto, das bewegt wurde, zählt ab jetzt zu den losen
   wecke(a) { a.wach = true; if (a.geparkt) { a.geparkt = false; this.lose.push(a); } }
 
-  // Geparkte Autos an den Straßenrändern, jedes Mal an denselben Stellen
-  parken(netz) {
+  // Geparkte Autos: am Straßenrand und auf den eingezeichneten Stellplätzen
+  parken(netz, plaetze = []) {
     let saat = 4711; const z = () => (saat = (saat * 16807) % 2147483647) / 2147483647, S = this.stadt;
     const arten = [['kompakt', 27], ['kleinwagen', 17], ['kombi', 18], ['limousine', 11], ['suv', 14], ['transporter', 4], ['kastenwagen', 3], ['cabrio', 1.6], ['sport', 1.4], ['pickup', 1], ['super', .25], ['motorrad', 1.6], ['roller', 1.6]], summe = arten.reduce((s, a) => s + a[1], 0);
-    for (const o of netz.parkplaetze()) {
+    const alle = [...netz.parkplaetze()]; for (const p of plaetze) if (z() < .44) alle.push({ ...p, kurs: p.kurs + (z() < .3 && p.lang < 5.6 ? Math.PI : 0), eng: true });
+    for (const o of alle) {
       let q = z() * summe, typ = 'kompakt'; for (const [n, w] of arten) if ((q -= w) < 0) { typ = n; break; }
       const t = TYPEN[typ], kurs = o.kurs + (z() - .5) * .05 + (t.zweirad ? .5 : 0), x = o.x, y = o.y; if (S.bruecken.hoehe(x, y, 1e9) > -1e8 || S.untergrundArt(x, -y).wasser > .2) continue;
       const g = S.boden.hoehe(x, y), s = Math.sin(kurs), c = Math.cos(kurs), l = t.laenge / 2 - .8;
       if ([l, 0, -l].some((v) => { const f = S.hindernisse.schiebe(x + s * v, y - c * v, t.breite / 2 + .06, g + .2, g + 1.6); return f.nx || f.ny || Math.abs(S.boden.hoehe(x + s * v, y - c * v) - g) > .9; })) continue;
-      let frei = true; this.inDerNaehe(x, -y, 9, (a) => { if (Math.hypot(a.x - x, a.z + y) < (a.t.laenge + t.laenge) / 2 + .5) frei = false; }); if (!frei) continue;
-      this.neu(typ, farbeFuer(typ, z), x, -y, kurs, 1e9, true);
+      let frei = true; this.inDerNaehe(x, -y, 9, (a) => { const d = Math.hypot(a.x - x, a.z + y); if (d < (o.eng && a.eng ? 2.2 : (a.t.laenge + t.laenge) / 2 + .5)) frei = false; }); if (!frei) continue;
+      const neu = this.neu(typ, farbeFuer(typ, z), x, -y, kurs, 1e9, true); if (neu) neu.eng = o.eng;
     }
   }
 
@@ -254,8 +255,11 @@ export class Fuhrpark {
     const M = Fuhrpark.M ||= [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()], liste = [], c = kamera.position;
     this.inDerNaehe(c.x, c.z, FERN, (a) => { const d = Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z); if (d < FERN && !a.unsichtbar) liste.push([d, a]); });
     liste.sort((p, q) => p[0] - q[0]);
+    // Nur was im Blickfeld liegt, muss gezeichnet werden
+    const e = kamera.matrixWorld.elements, vx = -e[8], vy = -e[9], vz = -e[10], grenze = Math.cos(Math.min(1.5, Math.atan(Math.tan(kamera.fov * Math.PI / 360) * Math.hypot(1, kamera.aspect)) + .03));
     const zahl = {}; for (const t in this.arten) zahl[t] = [0, 0]; let rn = 0, rf = 0, sn = 0;
     for (const [d, a] of liste) {
+      if (d > 14 && (a.x - c.x) * vx + (a.y - c.y) * vy + (a.z - c.z) * vz < grenze * d - 13) continue;
       const z = zahl[a.typ], art = this.arten[a.typ], nah = d < NAH && z[0] < art.nah.max, w = nah ? art.nah : art.fern, i = z[nah ? 0 : 1], t = a.t;
       if (i >= w.max) continue; z[nah ? 0 : 1]++;
       a.groesse = d > FERN - 120 ? (FERN - d) / 120 : 1;

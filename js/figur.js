@@ -30,10 +30,10 @@ void main(){
   vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt), k = b.rgb * b.rgb;
   if (!gl_FrontFacing) n = -n;
   vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z));
-  float ueber = vWelt.y - uOrt.y, sonnig = smoothstep(-.5, .5, ueber - lk.x + .3);
-  float s = max(dot(n, uSonne), 0.) * sonnig, haut = smoothstep(.02, .12, k.r - k.g) * step(k.b, k.g);
-  float weich = max(dot(n, uSonne) * .75 + .25, 0.) * sonnig;                                    // Haut lässt Licht weich auslaufen
-  vec3 licht = SONNENLICHT * mix(s, mix(s, weich, .6), haut) + (HIMMELSLICHT * (.62 + .38 * n.y) * 1.25 + vec3(.17, .16, .135) * (.55 - .45 * n.y) * (.6 + .4 * sonnig)) * mix(.55, 1., lk.y);
+  float ueber = vWelt.y - uOrt.y, sonne = sonnig(vWelt, uSonne, smoothstep(-.5, .5, ueber - lk.x + .3));
+  float s = max(dot(n, uSonne), 0.) * sonne, haut = smoothstep(.02, .12, k.r - k.g) * step(k.b, k.g);
+  float weich = max(dot(n, uSonne) * .75 + .25, 0.) * sonne;                                    // Haut lässt Licht weich auslaufen
+  vec3 licht = SONNENLICHT * mix(s, mix(s, weich, .6), haut) + (HIMMELSLICHT * (.62 + .38 * n.y) * 1.25 + vec3(.17, .16, .135) * (.55 - .45 * n.y) * (.6 + .4 * sonne)) * mix(.55, 1., lk.y);
   float rand = pow(1. - max(dot(n, v), 0.), 4.);
   vec3 c = k * licht + himmelsfarbe(reflect(-v, n)) * rand * .10 * lk.y;
   bild = ausgabe(dunst(c, vWelt)); bild.a = a;

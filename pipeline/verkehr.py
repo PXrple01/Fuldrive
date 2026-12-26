@@ -2,7 +2,7 @@
 Haltestellen und die echten festen Blitzer. Navi, Verkehr, Fußgänger und Stadtplan benutzen alle diese eine Datei.
 
 Ergebnis: web/daten/verkehr.bin"""
-import math
+import math, pickle
 from collections import Counter, defaultdict
 import numpy as np
 import shapely
@@ -202,9 +202,30 @@ def vorfahrt(kanten, punkte, an, vz):
     return regel
 
 
+def mittig(kanten):
+    """Achse in die Mitte der wirklichen Fahrbahn rücken (gemessen in flaechen.py), damit Autos, Mittellinie und Bordsteine zusammenpassen"""
+    if not (ZWISCHEN / "fahrbahnen.pkl").exists(): return
+    P = {(a, b, n): p for a, b, n, p in pickle.load(open(ZWISCHEN / "fahrbahnen.pkl", "rb")) if p}; knoten = defaultdict(list); z = 0
+    normale = lambda xy: (lambda r: np.c_[-r[:, 1], r[:, 0]] / np.maximum(np.hypot(*r.T), 1e-6)[:, None])(np.gradient(xy, axis=0))
+    for k in kanten:
+        p = P.get((k["ids"][0], k["ids"][-1], len(k["ids"]))); l = laenge(k["xy"]); n = normale(k["xy"]); c = np.zeros(len(l))
+        if p is not None:
+            f = p[0][0][-1] / max(l[-1], 1e-6); s = np.linspace(0, l[-1], max(5, int(l[-1] / 3) + 1)); L, R = np.interp(s * f, *p[0]), np.interp(s * f, *p[1]); m = (L - R) / 2; c = np.array([m[np.abs(s - q) < 12].mean() for q in l]); k["b"] = float(np.clip(np.median(L + R), 2.8, 25)); z += 1
+        k["versatz"] = n * c[:, None]
+        for e in (0, -1): knoten[k["ids"][e]].append((n[e], c[e], k["rang"] + 1 if p is not None else .2))
+    weg = {}
+    for i, l in knoten.items():                   # gemeinsame Verschiebung am Kreuzungspunkt: passt für alle Straßen dort möglichst gut
+        A = np.eye(2) * .3; b = np.zeros(2)
+        for n, c, w in l: A += w * np.outer(n, n); b += w * c * n
+        weg[i] = np.linalg.solve(A, b)
+    for k in kanten: k["versatz"][0], k["versatz"][-1] = weg[k["ids"][0]], weg[k["ids"][-1]]; k["xy"] = k["xy"] + k.pop("versatz")
+    print("Achse gemessen bei %d von %d Fahrbahnen, Verschiebung im Mittel %.2f m" % (z, len(kanten), np.mean([np.hypot(*v) for v in weg.values()])))
+
+
 def main():
     kanten = kanten_bauen()
     breiten(kanten)
+    mittig(kanten)
     neu = wegschieben([(i, k["xy"], k["ids"]) for i, k in enumerate(kanten)])
     osm_ort = {}                                                  # Ort jedes OSM-Punkts entlang seiner Straße (vor dem Schieben gemessen)
     for i, k in enumerate(kanten):
@@ -369,6 +390,7 @@ def main():
         ax=anfang[:, 0].astype(np.int32), ay=anfang[:, 1].astype(np.int32), dx=delta[:, 0].astype(np.int16), dy=delta[:, 1].astype(np.int16),
         ampel=np.c_[aus[:, 0], aus[:, 1], aus[:, 2], np.round(aus[:, 3] * 10), phase].astype(u16), **fuss),
         namen=list(namen), blitzer=blitzer, halte=[[int(h[0]), int(h[1]), round(float(h[2]), 1), h[3]] for h in halt], kreuzungen=len(kreuz))
+    pickle.dump(dict(kanten=[{q: k[q] for q in ("ids", "xy", "l", "b", "vor", "rueck", "rang", "tempo", "merkmal", "name", "ein", "von", "nach", "dreh")} for k in kanten], regel=regel, ampeln=aus, halt=halt, ueber=fuss["ueber"], ort=ort), open(ZWISCHEN / "netz.pkl", "wb"))
     km = lambda f: sum(k["l"][-1] for k in kanten if f(k)) / 1e3
     print("Netz: %d Fahrbahnen, %d Punkte, %.0f km befahrbar, %.1f km gesperrt, %.2f km zu eng" % (len(kanten), len(ort), km(lambda k: not k["merkmal"] & (GESPERRT | ENG)), km(lambda k: k["merkmal"] & GESPERRT), km(lambda k: k["merkmal"] & ENG)))
     print("Ampelkreuzungen: %d mit %d Haltelinien, davon Phase 2: %d | Haltestellen: %d" % (len(kreuz), len(aus), phase.sum(), len(halt)))

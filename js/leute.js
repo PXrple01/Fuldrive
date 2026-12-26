@@ -30,8 +30,8 @@ void main(){
   // Kleidung umfärben, Haut und Gesicht bleiben
   float rg = b.r - b.g, istHaut = step(b.b, b.g + .02) * smoothstep(.02, .06, rg) * (1. - smoothstep(.24, .32, rg)), stoff = (1. - istHaut) * step(vUV.x, .6666);
   vec3 k = b.rgb * b.rgb, g = vec3(.57735); vec3 t = k * cos(vArt.y) + cross(g, k) * sin(vArt.y) + g * dot(g, k) * (1. - cos(vArt.y)); k = mix(k, max(t, 0.) * vArt.w, stoff);
-  vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float ueber = vWelt.y - vArt.z, sonnig = smoothstep(-.5, .5, ueber - lk.x + .3), s = max(dot(n, uSonne), 0.) * sonnig, weich = max(dot(n, uSonne) * .75 + .25, 0.) * sonnig;
-  vec3 licht = SONNENLICHT * mix(s, mix(s, weich, .6), istHaut) + (HIMMELSLICHT * (.62 + .38 * n.y) * 1.25 + vec3(.17, .16, .135) * (.55 - .45 * n.y) * (.6 + .4 * sonnig)) * mix(.55, 1., lk.y);
+  vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float ueber = vWelt.y - vArt.z, sonne = sonnig(vWelt, uSonne, smoothstep(-.5, .5, ueber - lk.x + .3)), s = max(dot(n, uSonne), 0.) * sonne, weich = max(dot(n, uSonne) * .75 + .25, 0.) * sonne;
+  vec3 licht = SONNENLICHT * mix(s, mix(s, weich, .6), istHaut) + (HIMMELSLICHT * (.62 + .38 * n.y) * 1.25 + vec3(.17, .16, .135) * (.55 - .45 * n.y) * (.6 + .4 * sonne)) * mix(.55, 1., lk.y);
   float rand = pow(1. - max(dot(n, v), 0.), 4.);
   bild = ausgabe(dunst(k * licht + himmelsfarbe(reflect(-v, n)) * rand * .10 * lk.y, vWelt)); bild.a = a;
 }`;

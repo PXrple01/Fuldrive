@@ -2,6 +2,7 @@
 // in der Ferne aus dem Geländenetz mit einer gemalten Karte derselben Flächen.
 import * as THREE from '../bibliothek/three.module.min.js';
 import { material, werte, HOEHE0, KARTE } from './gemeinsam.js';
+import { GLSL_MARKIERUNG } from './markierung.js';
 
 export const NAH_REICHT = 200;                    // bis hier reicht die Nah-Runde (siehe welt.js)
 
@@ -34,7 +35,7 @@ void main(){
   c *= 1. + (texture(tRauschen, m * .083 + .37).a - .5) * .16 * (1. - .5 * nah) + (texture(tRauschen, m * .9).r - .5) * .3 * nah;
   vec2 lk = lichtkarte(m);
   vec3 N = normalize(vN);
-  float s = max(dot(N, uSonne), 0.) * smoothstep(1.4, .2, lk.x);
+  float s = max(dot(N, uSonne), 0.) * sonnig(vWelt, N, smoothstep(1.4, .2, lk.x));
   c *= SONNENLICHT * s + HIMMELSLICHT * (.48 + .52 * lk.y) * 1.3;
   if (texture(tArt, kartenUV(m)).b > .5) c = wasserfarbe(c, m, vWelt);
   bild = ausgabe(dunst(c, vWelt));
@@ -92,21 +93,26 @@ void main(){
   // große, weiche Unterschiede: Flicken, ausgeblichene Stellen, Laufwege
   float fleck = (gr.a - .5) * .22 + (mi.g - .5) * .12;
   if (vModus > .5 && vModus < 1.5) { f *= 1. + (gr.g - .5) * .5 + (mi.a - .5) * .35; f = mix(f, f * vec3(1.12, 1.02, .78), smoothstep(.45, .8, mi.a) * .5); }
-  vec3 c = f * t * (1. + fleck);
+  vec3 c = f * t * (1. + fleck); float glanz = s.w, glatt = 1.;
+  if (!wand && (vMat > 0 && vMat < 17 || vMat == RINNENR)) {      // Farbe auf der Straße: abgefahren, in den Poren des Asphalts fehlt sie
+    vec3 g = gemalt(m, false);
+    if (g.x > 0.) { float ab = texture(tRauschen, m * .53 + .2).g * .55 + mi.a * .5 + gr.g * .35, d = g.x * smoothstep(.98, .42, ab) * mix(1., smoothstep(.45, .95, t.g), .55 * smoothstep(50., 8., weit)); c = mix(c, vec3(.62, .62, .59) * (.93 + .1 * t.g), d); glanz = mix(glanz, .10, d); glatt = 1. - .6 * d; }
+    if (g.y > 0.) { c = mix(c, vec3(.105, .098, .092) * (.25 + 1.5 * g.z) * (.8 + .4 * mi.g), g.y); glanz = mix(glanz, .5 * g.z, g.y); glatt = 1. - .9 * g.y; }
+  }
   vec2 lk = lichtkarte(m);
   float ao = mix(1., r.z, .75 * smoothstep(60., 15., weit));
-  vec3 rn = r * 2. - 1.; float staerke = s.z * smoothstep(110., 20., weit);
+  vec3 rn = r * 2. - 1.; float staerke = s.z * smoothstep(110., 20., weit) * glatt;
   vec3 n = N;
   if (wand) n = normalize(N + (vec3(N.z, 0., -N.x) * rn.x + vec3(0., 1., 0.) * rn.y) * staerke * .6);
   else { vec2 h = vDreh * rn.x + vec2(-vDreh.y, vDreh.x) * rn.y; n = normalize(N + vec3(h.x, 0., -h.y) * staerke); }
-  float sch = wand ? smoothstep(1.4, .2, lk.x) : smoothstep(1.4, .2, lk.x);
+  float sch = sonnig(vWelt, N, smoothstep(1.4, .2, lk.x));
   float so = max(dot(n, uSonne), 0.) * sch;
   vec3 v = normalize(cameraPosition - vWelt), hv = normalize(v + uSonne);
   float fr = .04 + .96 * pow(1. - max(dot(v, n), 0.), 5.);
   vec3 l = SONNENLICHT * so + HIMMELSLICHT * 1.3 * (.48 + .52 * lk.y) * ao * (.6 + .4 * n.y);
   if (wand) l += SONNENLICHT * .10 * sch;
   c *= l;
-  c += (SONNENLICHT * so * pow(max(dot(n, hv), 0.), 38.) * .9 + himmelsfarbe(reflect(-v, n)) * fr * .45 * lk.y) * s.w * ao;
+  c += (SONNENLICHT * so * pow(max(dot(n, hv), 0.), 38.) * .9 + himmelsfarbe(reflect(-v, n)) * fr * .45 * lk.y) * glanz * ao;
   if (vMat == ${'WASSERNR'}) c = wasserfarbe(f * .5, m, vWelt);
   bild = ausgabe(dunst(c, vWelt));
 }`;
@@ -155,10 +161,10 @@ export class Boden {
   }
 
   // Genauen Boden einschalten; stoffe = Inhalt von material.json, bloecke = Namen der vorhandenen Dateien
-  genau(stoffe, bloecke, umkreis = 205) {
+  genau(stoffe, bloecke, umkreis = 205, markierung = null) {
     this.umkreis = umkreis; this.stoffe = stoffe; this.vorhanden = new Set(bloecke);
     const uStoff = Array.from({ length: 64 }, (_, i) => { const b = stoffe.boden[i], s = b && stoffe.schichten[b[0]]; return new THREE.Vector4(b ? b[0] : 0, s ? s[0] : 1, s ? s[1] : 0, s ? s[2] : 0); });
-    this.matNah = material(VERTEX_NAH, WASSER + FRAGMENT_NAH.replace('WASSERNR', String(stoffe.namen.indexOf('wasser'))), { uniforms: { uStoff: { value: uStoff } } });
+    this.matNah = material(VERTEX_NAH, WASSER + GLSL_MARKIERUNG + FRAGMENT_NAH.replace('WASSERNR', String(stoffe.namen.indexOf('wasser'))).replace('RINNENR', String(stoffe.namen.indexOf('rinne'))), { uniforms: { uStoff: { value: uStoff }, ...markierung } });
     this.arten = stoffe.boden.map((b) => b[1]);
     this.arbeiter = Array.from({ length: Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)) }, () => {
       const a = new Worker(new URL('./bodenarbeiter.js', import.meta.url), { type: 'module' });

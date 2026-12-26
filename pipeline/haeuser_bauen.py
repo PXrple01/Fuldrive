@@ -13,7 +13,7 @@ from pyproj import Transformer
 from shapely import make_valid
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
-import tuerme
+import tuerme, dachaufbau
 from gebiet import ZWISCHEN, WEB, ROH, MITTE, LINKS, UNTEN, OBEN, BREIT, HOCH, RAND, BLOCK
 from bodenbild import entwickeln
 from licht import schattenhoehe, uebersicht
@@ -437,7 +437,8 @@ def schneide(p, r, anfang, N, tor):
 
 
 def lade_grundlagen():
-    global haeuser, boden, dach, laeden, wege, farbe_foto, osm_raster, luft, tore, weg_damit, dachsonne
+    global haeuser, boden, dach, laeden, wege, farbe_foto, osm_raster, luft, tore, weg_damit, dachsonne, aufbauten
+    aufbauten = pickle.load(open(ZWISCHEN / "dachaufbau.pkl", "rb"))
     luft = uebersicht(2)
     dom = np.load(ZWISCHEN / "dom1.npy").astype(np.float32)
     dachsonne = (schattenhoehe(dom, 125.25, 42, 70) <= dom + 0.8)[RAND:-RAND, RAND:-RAND]
@@ -468,10 +469,66 @@ def leer():
     return dict(xyz=[], zahl=[], idx=[], dreiecke=[], tab=[])
 
 
+def dach_eintrag(ring, N, stoff, farbe, saat, ursprung):
+    """Tabellenzeile einer Dachfläche: Lage der Traufe, Richtung und Neigung, Material, Farbe"""
+    berg = -N[:2] / max(np.hypot(*N[:2]), 1e-6) if N[2] < 0.9995 else np.array([0.0, 1.0]); w = int(round((np.arctan2(berg[1], berg[0]) % (2 * np.pi)) / (2 * np.pi) * 65536)) % 65536; tief = ring[np.argmin(ring[:, 2])]; o = np.round((tief - ursprung) * MASS).astype(int)
+    return [o[0] & 65535, o[1] & 65535, o[2] & 65535, w, int(np.arccos(min(1, N[2])) / np.pi * 2 * 65535), int(np.clip((tief[2] - float(boden(tief[0:1], tief[1:2])[0])) * 100, 0, 65535)), 0, 0, 0, DACH | stoff << 8, 0, 0, 0, 0, farbe[0] | farbe[1] << 8, farbe[2] | (saat & 255) << 8, 0, 0, 0, 0]
+
+
+KAMINFARBEN = ["9a5f48", "8c5a48", "a86f55", "5a5d61", "4b4e53", "cfc8ba", "b9b3a6", "7d7f82"]
+
+
+def setze_aufbauten(l, h, fuege, gauben, ursprung, dachstil, wand, saat, nr):
+    """Gauben, Schornsteine und Kästen (aus dachaufbau.py) als richtige Körper auf das Dach stellen"""
+    blech = [rgb("8f969a"), rgb("6f7679"), rgb("a9afb2"), rgb("5c6266")][saat % 4]; leiste = [rgb("e8e6e0"), rgb("5a4a3e"), rgb("6b6f73"), rgb("d8d4ca")][(saat >> 3) % 4]
+    saum = lambda c: [0] * 9 + [SAUM, 0, 0, 0, 0, c[0] | c[1] << 8, c[2] | (saat & 255) << 8, 0, 0, 0, 0]
+    faecher = lambda n: sum(([0, k, k + 1] for k in range(1, n - 1)), [])
+    def koerper(m, e, b, t, unten, oben, c, deckel=None, teil="saum"):      # Quader mit Deckel, ohne Boden
+        n = np.array([-e[1], e[0]]); q = np.array([m - e * b / 2 - n * t / 2, m + e * b / 2 - n * t / 2, m + e * b / 2 + n * t / 2, m - e * b / 2 + n * t / 2]); p, d = [], []
+        for k in range(4): a, z = q[k], q[(k + 1) % 4]; p += [[*a, unten], [*z, unten], [*z, oben], [*a, oben]]; d += [k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3]
+        fuege(np.array(p, float), d, saum(c), teil); fuege(np.c_[q, [oben] * 4], [0, 1, 2, 0, 2, 3], saum(deckel or c), teil)
+    def flaeche(p, stoff, farbe):                              # Dachfläche, Punkte gegen den Uhrzeigersinn von oben gesehen
+        N = newell(p); N = N / np.linalg.norm(N)
+        if N[2] < 0: p, N = p[::-1], -N
+        fuege(p, faecher(len(p)), dach_eintrag(p, N, stoff, farbe, saat, ursprung))
+    def mauer(p, anfang, N, b, fuss, links, rechts, hoch, first, vorn, haus):
+        gauben.append(dict(id=h["id"] + "|g", gaube=1 if vorn else 2, typ=h["typ"], x=float(anfang[0]), y=float(anfang[1]), z=float(fuss), nx=float(N[0]), ny=float(N[1]), b=float(b), t=float(min(links, rechts)), h=float(hoch), l=float(links), r=float(rechts), f=float(first), verdeckt=0.0, weg=99.0, haus=haus, steil=0.0, stock=0, offen=0, dach_nur=False, nb=[]))
+        o = np.round((np.array([anfang[0], anfang[1], fuss]) - ursprung) * MASS).astype(int); w = int(round((np.arctan2(N[1], N[0]) % (2 * np.pi)) / (2 * np.pi) * 65536)) % 65536; cm = lambda v: int(np.clip(round(v * 100), 0, 65535))
+        fuege(p, faecher(len(p)), [o[0] & 65535, o[1] & 65535, o[2] & 65535, w, cm(b), cm(links), cm(rechts), cm(hoch), cm(first), h["typ"], 0, 0, 0, 0, 0, 0, 0, 0, 1, len(gauben)])
+    for a in l:
+        if a["art"] == dachaufbau.KAMIN:
+            if h["typ"] in (HALLE, GARAGE, PLATT) or a["oben"] - a["unten"] < .5: continue
+            u = np.array(a["u"]); z = zlib.crc32(f"{a['x']:.1f}{a['y']:.1f}".encode()); b = .5 + (z % 4) * .1; t = .5 + (z >> 3) % 3 * .1; c = rgb(KAMINFARBEN[(saat >> 5) % 8]); oben = float(np.clip(a["oben"], a["unten"] + .8, a["unten"] + 2.6)); m = np.array([a["x"], a["y"]])
+            koerper(m, u, b, t, a["unten"] - .9, oben, c, rgb("6a6a68"), "haupt"); koerper(m, u, b + .14, t + .14, oben - .05, oben + .03, rgb("6a6a68")); continue
+        if a["art"] != dachaufbau.GAUBE:
+            e = np.array([np.cos(a["w"]), np.sin(a["w"])]); m = np.array([a["x"], a["y"]]); hh = a["oben"] - a["unten"]
+            if a["art"] == dachaufbau.KUPPEL: koerper(m, e, min(a["b"], 12) - .2, min(a["t"], 12) - .2, a["unten"] - .1, a["unten"] + .28, rgb("9a9d9e"), rgb("dfe6ea"))
+            elif hh > 2 and a["b"] * a["t"] > 9: koerper(m, e, a["b"], a["t"], a["unten"] - .1, a["oben"], tuple(wand), rgb("8a8a86"), "haupt"); koerper(m, e, a["b"] + .1, a["t"] + .1, a["oben"], a["oben"] + .08, blech)
+            else: koerper(m, e, max(.6, a["b"] - .3), max(.6, a["t"] - .3), a["unten"] - .1, a["oben"], rgb(["b9bdbf", "a3a8ab", "8d9296", "c9cac6"][(saat + int(a["x"])) % 4]), teil="haupt" if hh > 1.2 else "saum")
+            continue
+        if h["typ"] in (HALLE, GARAGE, PLATT, KIRCHE): continue
+        u, b, p, n, ta = np.array(a["u"]), np.array(a["berg"]), np.array(a["p"]), np.array(a["n"]), a["ta"]; hb, s0, hf = a["breite"] / 2, a["s0"], a["hf"]; ebene = lambda q: p[2] - (n[0] * (q[0] - p[0]) + n[1] * (q[1] - p[1])) / n[2]
+        ort = lambda x, s: u * (a["um"] + x) + b * s; z0 = ebene(ort(0, s0)); zt = z0 + hf; giebel = a["breite"] < 3.4 and (a["giebel"] > .34 or a["breite"] < 1.8 and (saat >> 9) % 3 > 0); _, _, stoff, farbe = min(dachstil, key=lambda q: np.linalg.norm(q[0] - p) + 25 * (1 - q[1] @ n)) if dachstil else (0, 0, 5, (150, 90, 70)); P = lambda x, s, z: [*ort(x, s), z]; unten = z0 - .12
+        if giebel:
+            tg = min(ta, .95); zr = zt + hb * tg; d1, d2 = hf / ta, (zr - z0) / ta; mauer(np.array([P(-hb, s0, unten), P(hb, s0, unten), P(hb, s0, zt), P(0, s0, zr), P(-hb, s0, zt)]), ort(-hb, s0), -b, 2 * hb, z0, hf, hf, zr - z0, hb, True, nr)
+            for v in (-1, 1):
+                x = v * hb; hinten = s0 + d1; q = [P(x, s0, unten), P(x, hinten, zt - .05), P(x, hinten, zt), P(x, s0, zt)]; mauer(np.array(q if v > 0 else q[::-1]), ort(x, s0) if v > 0 else ort(x, hinten), u * v, d1, z0, hf if v > 0 else hf, hf, hf, 0, False, nr)
+                x2 = v * (hb + .14); ze = zt - .14 * tg + .05; e1, e2 = np.array(P(x2, s0 - .2, ze)), np.array(P(0, s0 - .2, zr + .05)); flaeche(np.array([e1, e2, P(0, s0 + d2 + .05, zr + .05), P(x2, s0 + (ze - z0) / ta + .05, ze)]), stoff, farbe)
+                q = np.array([e1 - (0, 0, .14), e2 - (0, 0, .14), e2, e1]); fuege(q if v < 0 else q[::-1], [0, 1, 2, 0, 2, 3], saum(leiste))
+        else:
+            tb = .27 if ta > .72 and (saat >> 11) % 2 else .05; d = hf / (ta - tb)
+            if tb > .1 and d > a.get("platz", 9) or d > 6: tb = .02; d = hf / (ta - tb)
+            zb = zt + d * tb; mauer(np.array([P(-hb, s0, unten), P(hb, s0, unten), P(hb, s0, zt), P(-hb, s0, zt)]), ort(-hb, s0), -b, 2 * hb, z0, hf, hf, hf, 0, True, nr)
+            for v in (-1, 1):
+                x = v * hb; q = [P(x, s0, unten), P(x, s0 + d, zb), P(x, s0, zt)]; mauer(np.array(q if v > 0 else q[::-1]), ort(x, s0) if v > 0 else ort(x, s0 + d), u * v, d, z0, hf if v > 0 else zb - z0, zb - z0 if v > 0 else hf, max(hf, zb - z0), 0 if v < 0 else d, False, nr)
+            v0, x2 = s0 - .22, hb + .12; z1 = zt - .22 * tb + .09; o1, o2, o3, o4 = np.array(P(-x2, v0, z1)), np.array(P(x2, v0, z1)), np.array(P(x2, s0 + d + .12, zb + .09 + .12 * tb)), np.array(P(-x2, s0 + d + .12, zb + .09 + .12 * tb)); flaeche(np.array([o1, o2, o3, o4]), stoff if tb > .1 else 4, farbe if tb > .1 else blech)
+            t_ = np.array((0, 0, .15)); fuege(np.array([o1 - t_, o2 - t_, o2, o1, o2 - t_, o3 - t_, o3, o2, o4 - t_, o1 - t_, o1, o4]), sum(([k, k + 1, k + 2, k, k + 2, k + 3] for k in (0, 4, 8)), []), saum(leiste))
+
+
 def baue(nummern):
     """Baut einen Teil der Häuser. Läuft auf mehreren Prozessorkernen gleichzeitig."""
     bloecke = defaultdict(leerer_block)
-    liste = []                                   # für spätere Schritte (Farben aus Fotos)
+    liste, gauben = [], []                       # für spätere Schritte (Farben aus Fotos)
     stat = defaultdict(int)
     hausfarbe = {}
     for nr in nummern:
@@ -490,6 +547,7 @@ def baue(nummern):
         traufe_haus = (np.median(tz) if tz else mitte[2]) - float(boden(mitte[0:1], mitte[1:2])[0])
         h["typ"] = haus_art(h, flaeche, traufe_haus, mitte)
         h["takt"] = float(zufall.uniform(0.9, 1.15))
+        dn = [newell(r) for r, _ in daecher]; dfl = sum(np.linalg.norm(q) for q in dn); steil = round(float(sum(np.linalg.norm(q) for q in dn if abs(q[2]) < .97 * np.linalg.norm(q)) / dfl), 2) if dfl > 0 else 0.0
         h["stock"] = None
         bunt = None
         g = grund[0][:, :2].astype(np.float32) if grund else None
@@ -608,7 +666,9 @@ def baue(nummern):
             stat["mit Fenstern"] += f["spalten"] > 0
             stat["Läden"] += f["laden"]
             liste.append(dict(id=h["id"], typ=f["typ"], x=float(anfang[0]), y=float(anfang[1]), z=fuss, nx=float(N[0]), ny=float(N[1]),
-                              b=float(breite), t=float(traufe), verdeckt=float(verdeckt.mean()), weg=weg, haus=nr))
+                              b=float(breite), t=float(traufe), h=float(hoch), l=float(links), r=float(rechts), f=first, verdeckt=float(verdeckt.mean()), weg=weg, haus=nr,
+                              steil=steil, stock=h["stock"] or 0, offen=round(float(offen), 2), dach_nur=h["art"] == UEBERDACHUNG,
+                              nb=[[round(float(a), 2), round(float(q - fuss), 1)] for a, q, v in zip(us, nb, verdeckt) if v] if verdeckt.any() else []))
             o = np.round((np.array([anfang[0], anfang[1], fuss]) - ursprung) * MASS).astype(int)
             w = int(round((np.arctan2(N[1], N[0]) % (2 * np.pi)) / (2 * np.pi) * 65536)) % 65536
             cm = lambda v: int(np.clip(round(v * 100), 0, 65535))
@@ -618,7 +678,7 @@ def baue(nummern):
                        cm(breite), cm(links), cm(rechts), cm(hoch),
                        cm(first), f["typ"] | flags << 8, f["spalten"] | f["dichte"] << 8, b8(f["eg"], 50) | b8(min(f["gh"], 5.1), 50) << 8,
                        b8(f["fb"], 50) | b8(min(f["fh"], 25), 10) << 8, b8(min(f["brh"], 25), 10) | b8(f["ab"], 10) << 8, wand[0] | wand[1] << 8, wand[2] | (saat & 255) << 8,
-                       gew[0] | gew[1] << 8, gew[2] | lad[0] << 8, lad[1] | lad[2] << 8, f["tuer"] | b8(f["sockel"], 50) << 8]
+                       gew[0] | gew[1] << 8, gew[2] | lad[0] << 8, lad[1] | lad[2] << 8, len(liste)]          # letzte Spalte: welche Wand (für fassade.py)
             pts, dre, n = [], [], 0
             for p in sichtbar:
                 uv = np.c_[p[:, :2] @ r, p[:, 2]]
@@ -640,7 +700,7 @@ def baue(nummern):
                     pts.append(np.array([ecke(tor["a"], q[i]), ecke(tor["b"], q[i]), ecke(tor["b"], q[i + 1]), ecke(tor["a"], q[i + 1])]))
                     dre += [k, k + 1, k + 2, k, k + 2, k + 3]
                 fuege(np.concatenate(pts), dre, [0] * 9 + [SAUM | 1 << 8, 0, 0, 0, 0, wand[0] | wand[1] << 8, wand[2] | (saat & 255) << 8, 0, 0, 0, 0])
-        fertig = []
+        fertig = []; dachstil = []
         for ring, loecher in daecher:
             N = newell(ring)
             if np.linalg.norm(N) < 0.02:
@@ -676,16 +736,16 @@ def baue(nummern):
             o = np.round((tief - ursprung) * MASS).astype(int)
             eintrag = [o[0] & 65535, o[1] & 65535, o[2] & 65535, w, int(np.arccos(min(1, N[2])) / np.pi * 2 * 65535), int(np.clip((tief[2] - float(boden(tief[0:1], tief[1:2])[0])) * 100, 0, 65535)), 0, 0, 0, DACH | stoff << 8, 0, 0, 0, 0,
                        farbe[0] | farbe[1] << 8, farbe[2] | (saat & 255) << 8, 0, 0, 0, 0]
-            fuege(p, t.ravel(), eintrag)
-            stat["Dachflächen"] += 1
+            fuege(p, t.ravel(), eintrag); dachstil.append((ring.mean(0), N, stoff, tuple(int(v) for v in farbe))); stat["Dachflächen"] += 1
             if h["art"] == UEBERDACHUNG:
                 hell = rgb("d9d8d2")
                 platte = lambda b, hoch: [0] * 3 + [0, b, hoch, 0, 0, 0, SAUM, 0, 0, 0, 0, hell[0] | hell[1] << 8, hell[2] | (saat & 255) << 8, 0, 0, 0, 0]
                 fuege(p - (0, 0, BLENDE * 0.8), t[:, ::-1].ravel(), platte(0, 0))         # Unterseite
+                klein = abs(newell(ring)[2]) < 40
                 for x, y in stuetzen(ring):
                     fz = float(boden(np.array([x]), np.array([y]))[0])
                     oben = ring[:, 2].mean() - (N[0] * (x - ring[:, 0].mean()) + N[1] * (y - ring[:, 1].mean())) / N[2] - BLENDE * 0.8
-                    if oben - fz < 1.5 or float(wege(np.array([x]), np.array([y]))[0]) < 0.5:       # zu niedrig oder mitten auf der Straße
+                    if oben - fz < 1.5 or oben - fz > (5.2 if klein else 9) or float(wege(np.array([x]), np.array([y]))[0]) < 0.5:       # zu niedrig oder mitten auf der Straße
                         continue
                     e = np.array([(x - .1, y - .1), (x + .1, y - .1), (x + .1, y + .1), (x - .1, y + .1)])
                     vier = [np.array([[*e[k], fz - .3], [*e[(k + 1) % 4], fz - .3], [*e[(k + 1) % 4], oben], [*e[k], oben]]) for k in range(4)]
@@ -708,7 +768,8 @@ def baue(nummern):
                     fuege(np.concatenate(pts), dre, [0] * 9 + [SAUM, 0, 0, 0, 0, r[0] | r[1] << 8, r[2] | (saat & 255) << 8, 0, 0, 0, 0], "saum")
                     stat["Traufkanten"] += len(pts) // 2
 
-    return dict(bloecke), liste, dict(stat)
+        if nr in aufbauten and h["art"] != UEBERDACHUNG and not haube and not any(n in (h["name"] or "") for n in ("Dom und", "Stadtpfarrkirche", "Michaelskirche")): setze_aufbauten(aufbauten[nr], h, fuege, gauben, ursprung, dachstil, wand, saat, nr); stat["Aufbauten"] += len(aufbauten[nr])
+    return dict(bloecke), liste, dict(stat), gauben
 
 
 def main():
@@ -717,23 +778,28 @@ def main():
     for nr, h in enumerate(haeuser):
         gruppen[block_von(h)[1:]].append(nr)
     arbeit = sorted(gruppen.values(), key=len, reverse=True)
-    bloecke, liste, stat, kopf, felder = {}, [], defaultdict(int), [], defaultdict(list)
+    bloecke, liste, stat, kopf, felder, nummern = {}, [], defaultdict(int), [], defaultdict(list), []
     with get_context("fork").Pool(4) as pool:
-        for b, l, s in pool.imap_unordered(baue, arbeit):
-            bloecke |= b; liste += l
+        gauben = []
+        for b, l, s, g in pool.imap(baue, arbeit):              # feste Reihenfolge: die Wandnummern müssen bei jedem Lauf gleich sein
+            for q in b.values(): q["von"], q["gvon"] = len(liste), len(gauben)
+            bloecke |= b; liste += l; gauben += g
             for k, v in s.items():
                 stat[k] += v
     # Blöcke hintereinander schreiben
     for (bx, by), b in sorted(bloecke.items()):
-        haupt = int(sum(len(i) for i in b["haupt"]["idx"]))
-        b = {k: b["haupt"][k] + b["saum"][k] for k in b["haupt"]}
+        haupt = int(sum(len(i) for i in b["haupt"]["idx"])); teile = []
+        for q in ("haupt", "saum"):               # nach Vierteln des Blocks ordnen, damit die Nahansicht nur das zeichnet, was wirklich nah ist
+            l = b[q]; v = np.array([(p[:, 0].mean() > 0) + 2 * (p[:, 1].mean() > 0) for p in l["xyz"]], int); o = np.argsort(v, kind="stable"); teile += [int(sum(len(l["idx"][k]) for k in np.flatnonzero(v == j))) for j in range(4)]
+            for k in l: l[k] = [l[k][j] for j in o]
+        von, gvon = b["von"], b["gvon"]; b = {k: b["haupt"][k] + b["saum"][k] for k in b["haupt"]}
         xyz = np.concatenate(b["xyz"])
         kopf.append(dict(x=LINKS + (bx + 0.5) * BLOCK - MITTE[0], y=UNTEN + (by + 0.5) * BLOCK - MITTE[1], punkte=len(xyz), flaechen=len(b["zahl"]),
-                         haupt=haupt, indizes=int(sum(len(i) for i in b["idx"])), zmin=float(xyz[:, 2].min() / MASS), zmax=float(xyz[:, 2].max() / MASS)))
+                         haupt=haupt, teile=teile, indizes=int(sum(len(i) for i in b["idx"])), zmin=float(xyz[:, 2].min() / MASS), zmax=float(xyz[:, 2].max() / MASS)))
         felder["x"].append(xyz[:, 0]); felder["y"].append(xyz[:, 1]); felder["z"].append(xyz[:, 2])
         felder["zahl"].append(np.array(b["zahl"], np.uint16)); felder["dreiecke"].append(np.array(b["dreiecke"], np.uint16))
         felder["idx"].append(np.concatenate(b["idx"]))
-        felder["tab"].append(np.array(b["tab"], np.uint16))
+        t = np.array(b["tab"], np.uint16); w = (t[:, 9] & 255) < SAUM; nummern.append(np.where(w, t[:, 19].astype(np.int64) - 1 + np.where(t[:, 18] == 1, gvon + len(liste), von), -1)); t[:, 10:] *= ~w[:, None]; felder["tab"].append(t)
     f = {k: np.concatenate(v) for k, v in felder.items()}
     for k in "xyz":                               # Unterschiede statt absoluter Werte: lässt sich viel besser packen
         f[k] = np.diff(f[k].astype(np.int32), prepend=0).astype(np.int16)
@@ -746,7 +812,7 @@ def main():
         f["idx"] = f["idx"].astype(np.uint8)
     schreibe(WEB / "haeuser.bin", f, mass=MASS, z0=Z0, block=BLOCK, spalten=tab.shape[1], bloecke=kopf,
              tore=[[round(float(v), 2) for v in (*(t["a"] - MITTE), *(t["b"] - MITTE), t["w"], t["grund"], t["h"])] for t in tore])
-    json.dump(liste, open(ZWISCHEN / "fassaden.json", "w"))
+    json.dump(liste + gauben, open(ZWISCHEN / "fassaden.json", "w")); np.save(ZWISCHEN / "wandzeile.npy", np.concatenate(nummern))
     json.dump([[*t["a"], *t["b"], t["w"]] for t in tore], open(ZWISCHEN / "tore.json", "w"))
     print(dict(stat), "Ecken", len(f["x"]), "Dreiecke", len(f["idx"]) // 3, "Blöcke", len(kopf), "größter", max(k["punkte"] for k in kopf))
 

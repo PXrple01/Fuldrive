@@ -1,9 +1,13 @@
-// Alle Häuser. Fenster, Türen, Schaufenster und Dachziegel sind keine Fotos, sondern werden von der
-// Grafikkarte berechnet. Darum sind sie aus jeder Entfernung scharf und flimmern nicht.
+// Alle Häuser. Jedes Fenster, jede Tür und jedes Schaufenster steht mit Ort und Größe in einer Liste (viele davon aus echten Straßenfotos
+// gemessen). Die Grafikkarte zeichnet daraus Rahmen, Glas, Vorhänge, Rollläden und die Tiefe der Fensternischen, gestochen scharf aus jeder Nähe.
 import * as THREE from '../bibliothek/three.module.min.js';
 import { material, HOEHE0 } from './gemeinsam.js';
 
-const JE_ZEILE = 512, FELDER = 5;                 // Aufbau der Fassaden-Tabelle (als Textur)
+const JE_ZEILE = 512, FELDER = 6, BR = 2048;      // Aufbau der Wand-Tabelle und der Listen (als Texturen)
+export const ART = { FENSTER: 0, TUER: 1, LADEN: 2, TOR: 3, BALKON: 4, KIRCHE: 5, BOGENTOR: 6 };
+
+// Farben von Rahmen, Türen und Rollläden
+export const PALETTE = ['f1f1ee', 'e6dfcb', 'c3c6c6', '8b9092', '3a3f44', '3b2a20', '6b4629', 'a87545', '3f5c46', '3d5674', '8c3a30', 'b4b8ba', '24392e', 'd9b64c', '5b2328', 'cdbb98'];
 
 const VERTEX = /* glsl */`
 in uint nummer;
@@ -33,8 +37,9 @@ flat in uint vNr;
 in vec3 vWelt;
 in vec2 vUV;
 flat in vec3 vNormale;
-uniform highp usampler2D uTab;
-uniform vec4 uDach[13];
+uniform highp usampler2D uTab, uReihe, uTeil;
+uniform vec4 uDach[13], uWand[16];
+uniform vec3 uPal[16];
 
 uvec4 tab(int k){ int n = int(vNr); return texelFetch(uTab, ivec2((n % ${JE_ZEILE}) * ${FELDER} + k, n / ${JE_ZEILE}), 0); }
 vec3 farbe(uint ab, uint c){ vec3 f = vec3(ab & 255u, ab >> 8, c & 255u) / 255.; return f * f; }
@@ -42,21 +47,119 @@ vec3 farbe(uint ab, uint c){ vec3 f = vec3(ab & 255u, ab >> 8, c & 255u) / 255.;
 float W, HL, HR, HA, UA;                          // Breite, Höhe links/rechts, First
 float dachkante(float u){ return u < UA ? mix(HL, HA, clamp(u / max(UA, .01), 0., 1.)) : mix(HA, HR, clamp((u - UA) / max(W - UA, .01), 0., 1.)); }
 
+vec3 bl, so;                                      // Blick und Sonne aus Sicht der Wand: rechts, hoch, in die Wand hinein bzw. heraus
+float fu, fv, nah, saat, himmel, weit;            // Bildpunktbreite in Metern
+vec3 sonne0, hauch;                               // Licht der Sonne und des Himmels an dieser Stelle
+
+// Was sich in einer Scheibe spiegelt: Himmel, unten die Häuser und Bäume gegenüber
+vec3 spiegelbild(vec3 r){
+  float a = atan(r.x, r.z), sil = .10 + .16 * texture(tRauschen, vec2(a * .45, .3)).g + .06 * texture(tRauschen, vec2(a * 2.3, .7)).r;
+  vec3 h = himmelsfarbe(normalize(vec3(r.x, max(r.y, .03), r.z)));
+  return mix(vec3(.115, .11, .10) * (.7 + .6 * texture(tRauschen, vec2(a * 5., r.y * 4.)).r), h, smoothstep(-.012, .012, r.y - sil));
+}
+vec3 glasfarbe(vec3 hinten, vec3 N){
+  float f = .05 + .95 * pow(1. - clamp(bl.z, 0., 1.), 5.);
+  vec3 r = reflect(normalize(vWelt - cameraPosition), N);
+  return mix(hinten, spiegelbild(r) * (.4 + .6 * himmel), clamp(f * 1.35 + .07, 0., .92));
+}
+
+// Zimmer hinter der Scheibe: ein einfacher Kasten, in den man schräg hineinsieht
+vec3 zimmer(vec2 q, float b, float h, vec2 z){
+  float tief = 2.6 + 1.6 * z.x, t = tief / bl.z; vec2 links = vec2(-.9 - z.y, -.85), rechts = vec2(b + 1.2 + z.x, h + .35);
+  vec2 g = vec2((bl.x > 0. ? rechts.x - q.x : links.x - q.x) / (abs(bl.x) < 1e-4 ? 1e-4 : bl.x), (bl.y > 0. ? rechts.y - q.y : links.y - q.y) / (abs(bl.y) < 1e-4 ? 1e-4 : bl.y));
+  float s = min(t, min(g.x, g.y)), d = s * bl.z; vec3 wand = mix(vec3(.52, .49, .43), vec3(.42, .45, .47), z.y);
+  float hell = .13 * exp(-d * .75) + .022;
+  vec3 c = s == t ? wand : g.y < g.x ? (bl.y > 0. ? vec3(.62) : vec3(.20, .135, .085)) : wand * .8;
+  vec2 p = q + bl.xy * s;
+  if (s == t) c = mix(c, vec3(.10, .07, .045), step(p.y, .55 + z.x * .6) * step(abs(p.x - b * z.y), .8 + z.x));       // ein Schrank oder Sofa
+  return c * hell * (.5 + himmel);
+}
+
+// Fenster: Rahmen, Flügel, Sprossen, Glas, Vorhang, Rollladen. q = Stelle in der Öffnung, hell = scheint die Sonne darauf?
+vec3 fenster(vec2 q, float b, float h, int teil, float zu, vec3 rahmen, vec3 rollo, vec2 z, float hell, vec3 N, float fern){
+  vec3 licht = sonne0 * hell + hauch;
+  if (fern > .98) return mix(glasfarbe(vec3(.03, .034, .038), N) * .8 + rahmen * licht * .2, rollo * licht, zu);
+  float fl = teil == 0 || teil == 6 ? 1. : teil == 2 || teil == 7 ? 3. : teil == 8 ? 4. : 2.;                // Zahl der Flügel
+  float r = teil == 6 ? .05 : min(.075, b * .1), ob = teil == 3 || teil == 5 ? h * .68 : -1.;             // Höhe des Oberlichts
+  float x = q.x / b * fl, fx = fu / b * fl, rx = r / b * fl;
+  float gx = reihe(x, fx, rx, 1. - rx) * step(0., q.x) * step(q.x, b), gy = ob > 0. ? streifen(q.y, fv, r, ob - .045) + streifen(q.y, fv, ob + .045, h - r) : streifen(q.y, fv, r, h - r);
+  float glas = gx * gy;
+  if (teil == 4 || teil == 5) {                   // Sprossen
+    float zy = max(2., floor(h / .42)); glas *= 1. - reihe(q.y / h * zy + .5, fv / h * zy, .5 - .014 * zy / h, .5 + .014 * zy / h) * .92; if (b / fl > .62) glas *= 1. - reihe(x * 2. + .5, fx * 2., .5 - .013 * fl * 2. / b, .5 + .013 * fl * 2. / b) * .92;
+  }
+  // Rahmen: innen am Glas eine dunkle Fuge, Kanten fangen Licht
+  float fuge = (1. - glas) * nah * (reihe(x, fx, rx * .9, 1. - rx * .9) * .5 + reihe(x + .5, fx, .5 - rx * .08, .5 + rx * .08) * step(1.5, fl)) * .45;
+  vec3 k = rahmen * licht * (1. - fuge);
+  if (glas > 0.) {
+    vec3 innen = zimmer(q, b, h, z);
+    vec2 v = q + bl.xy / bl.z * .10; float falten = .80 + .2 * sin(v.x * (38. + 14. * z.x) + 3. * sin(v.x * 7. + z.y * 9.)), a = 0.; vec3 stoff = vec3(.60, .585, .55);
+    float w = z.x;
+    if (w < .30) a = .82;                                                          // Gardine über die ganze Höhe
+    else if (w < .46) a = .85 * step(v.y, h * .5);                                 // Scheibengardine
+    else if (w < .66) { a = .92 * (1. - smoothstep(.16, .22, min(v.x, b - v.x) / b + .03 * sin(v.y * 2.))); stoff = mix(stoff, vec3(.45, .36, .28), step(.6, z.y)); }        // Vorhänge an den Seiten
+    else if (w < .72) { a = .9; falten = .72 + .28 * reihe(v.y / .05, fv / .05, .2, 1.); }                    // Jalousie
+    innen = mix(innen, stoff * falten * (hauch * .55 + sonne0 * hell * .5), a * step(0., v.x) * step(v.x, b));
+    if (z.y > .72 && w >= .46) { float d = length((v - vec2(b * (.3 + .4 * z.x), .16)) * vec2(1., .8)) - .13 - .05 * sin(v.x * 40.) * sin(v.y * 33.); innen = mix(innen, vec3(.05, .10, .03) * (hauch + sonne0 * hell) * 1.4, clamp(.5 - d / max(fu, .01), 0., 1.) * nah); }     // Pflanze
+    k = mix(k, glasfarbe(innen, N), clamp(glas, 0., 1.));
+  }
+  if (zu > 0.) {                                  // Rollladen von oben
+    float u = h * (1. - zu), z0 = streifen(q.y, fv, u, h + .1); vec3 p = rollo * (1. - .30 * reihe(q.y / .055, fv / .055, .0, .22)) * (1. - .35 * streifen(q.y, fv, u, u + .025));
+    k = mix(k * (1. - .3 * streifen(q.y, fv, u - .07, u) ), p * licht, z0);
+  }
+  return mix(k, mix(glasfarbe(vec3(.03, .034, .038), N) * .8 + rahmen * licht * .2, rollo * licht, zu), fern);
+}
+
+vec3 haustuer(vec2 q, float b, float h, int teil, vec3 f, vec2 z, float hell, vec3 N){
+  vec3 licht = sonne0 * hell + hauch; float oben = h > 2.45 ? h - max(.35, h - 2.15) : h;                    // Oberlicht über hohen Türen
+  float b2 = b > 1.45 ? b * .5 : b, x = mod(q.x, b2), rahmen = 1. - streifen(q.x, fu, .06, b - .06) * streifen(q.y, fv, .0, h - .06);
+  float glas = 0.; vec3 k = f;
+  if (teil == 1) glas = streifen(x, fu, b2 * .60, b2 * .78) * streifen(q.y, fv, .35, oben - .3);                      // schmaler Glasstreifen
+  else if (teil == 2) glas = streifen(x, fu, .13, b2 - .13) * streifen(q.y, fv, .22, oben - .14) * (1. - streifen(q.y, fv, .95, 1.05) * .9);       // Glastür
+  else if (teil == 3) { float fy = q.y / oben * 3.; k *= 1. - .35 * nah * (1. - reihe(x / b2 * 2., fu / b2 * 2., .16, .84) * reihe(fy, fv / oben * 3., .10, .90)); glas = streifen(x, fu, b2 * .22, b2 * .78) * streifen(q.y, fv, oben * .70, oben - .16) * step(.4, z.x); }    // Füllungstür
+  else { k *= 1. - .22 * nah * reihe(x / .12, fu / .12, 0., .06); glas = streifen(x, fu, b2 * .3, b2 * .7) * streifen(q.y, fv, oben - .62, oben - .22); }
+  if (oben < h) { glas = max(glas, streifen(q.x, fu, .09, b - .09) * streifen(q.y, fv, oben + .05, h - .09)); k *= 1. - .3 * streifen(q.y, fv, oben - .03, oben + .02); }
+  if (b2 < b) k *= 1. - .5 * streifen(q.x, fu, b2 - .008, b2 + .008);
+  k *= 1. - .25 * rahmen; k *= licht * (.9 + .2 * smoothstep(0., 2., q.y));
+  k = mix(k, glasfarbe(zimmer(q, b, h, z) * .7 + vec3(.012), N), glas);
+  float g = streifen(x, fu, b2 - .13, b2 - .095) * streifen(q.y, fv, .95, teil == 2 ? 1.45 : 1.12); return mix(k, vec3(.55) * licht, g * nah);
+}
+
+vec3 schaufenster(vec2 q, float b, float h, int teil, vec3 f, vec2 z, float hell, vec3 N){
+  vec3 licht = sonne0 * hell + hauch; float n = max(1., floor(b / 1.75 + .5)), x = q.x / b * n, fx = fu / b * n, r = .035 * n / b, unten = teil == 1 ? .04 : .12;
+  float glas = reihe(x, fx, r, 1. - r) * streifen(q.y, fv, unten, h - .05); if (h > 2.6) glas *= 1. - streifen(q.y, fv, h - .75, h - .69);
+  // Innenraum mit Auslage und Lampen
+  float t = 5.5 / bl.z; vec2 g = vec2(1e3, ((bl.y > 0. ? h + .15 : -.05) - q.y) / (abs(bl.y) < 1e-4 ? 1e-4 : bl.y)); float s = min(t, g.y), d = s * bl.z; vec2 p = q + bl.xy * s; vec3 c;
+  if (s < t) c = bl.y > 0. ? vec3(.34, .33, .31) + vec3(2.2, 2.0, 1.6) * reihe(p.x / 1.4, fu * 3., .35, .65) * reihe(d / 1.6, fv * 4., .4, .55) : mix(vec3(.17, .14, .11), vec3(.26, .25, .24), z.x) * (.6 + .4 * reihe(p.x / .6, .05, .01, .99));
+  else { vec2 fach = vec2(floor(p.x / .55), floor(p.y / .42)); float w = zufall(fach + floor(z * 40.)); c = mix(vec3(.30, .27, .23), vec3(fract(w * 7.3), fract(w * 3.1), fract(w * 5.7)) * .5, .65 * step(p.y, 2.) * reihe(p.x / .55, .06, .1, .9) * reihe(p.y / .42, .08, .12, .85)); }
+  c *= (.18 + .30 * exp(-d * .35)) * mix(vec3(1.05, 1., .88), vec3(1.), z.y);
+  float t2 = .7 / bl.z; vec2 a = q + bl.xy * t2; float puppe = zufall(vec2(floor(a.x / .8), 3.) + floor(z * 30.)), hoch = .35 + .9 * puppe;                        // Auslage dicht hinter der Scheibe
+  float aus = step(.35, puppe) * step(a.y, hoch) * streifen(fract(a.x / .8), fu / .8, .22, .22 + .5 * fract(puppe * 9.)); c = mix(c, vec3(fract(puppe * 13.), fract(puppe * 29.), fract(puppe * 41.)) * .35 * (hauch + sonne0 * hell * .4 + .1), aus * .85);
+  vec3 k = f * licht; return mix(k, glasfarbe(c, N), clamp(glas, 0., 1.));
+}
+
+vec3 garagentor(vec2 q, float b, float h, int teil, vec3 f, float hell){
+  vec3 licht = sonne0 * hell + hauch; float m;
+  if (teil == 1) m = 1. - .28 * nah * reihe(q.x / .11, fu / .11, 0., .09);                                       // Schwingtor mit senkrechten Brettern
+  else { m = 1. - .45 * nah * reihe(q.y / .5, fv / .5, 0., .025); if (teil == 0) m *= 1. - .16 * nah * reihe(q.y / .125, fv / .125, 0., .12); }
+  m *= 1. - .3 * (1. - streifen(q.x, fu, .05, b - .05) * streifen(q.y, fv, -1., h - .05)); vec3 k = f * m * licht;
+  return mix(k, vec3(.12) * licht, streifen(q.x, fu, b * .5 - .07, b * .5 + .07) * streifen(q.y, fv, .92, .96) * nah);
+}
+
 void main(){
+  if (!gl_FrontFacing) { bild = ausgabe(dunst(vec3(.045, .042, .038), vWelt)); return; }       // Innenseite: schließt haarfeine Ritzen zwischen den Wänden
   vec2 m = vec2(vWelt.x, -vWelt.z);
-  vec2 fuv = fwidth(vUV);
   vec3 dx = dFdx(vWelt), dy = dFdy(vWelt);
+  vec2 ux = dFdx(vUV), uy = dFdy(vUV);
   vec3 geo = normalize(cross(dx, dy));
-  float weit = distance(vWelt, cameraPosition);
+  weit = distance(vWelt, cameraPosition);
   vec3 blick = (vWelt - cameraPosition) / weit;
   uvec4 b = tab(1), c = tab(2), d = tab(3);
   uint typ = c.y & 255u;
-  float saat = float(d.w >> 8);
-  vec3 wand = farbe(d.z, d.w);
-  vec4 korn = texture(tRauschen, vUV * .37 + saat * .13);
-  vec4 fleck = texture(tRauschen, vUV * .021 + saat * .31);
 
   if (typ == 15u) {                               // ---------- Dach: Ziegel, Schiefer, Blech, Kies … mit der echten Dachfarbe
+    saat = float(d.w >> 8);
+    vec3 wand = farbe(d.z, d.w);
+    vec4 fleck = texture(tRauschen, vUV * .021 + saat * .31);
     uint sorte = c.y >> 8;
     vec4 st = uDach[sorte];                       // Lage im Bilderstapel (negativ: Bodenstoff), Größe, Relief, Glanz
     float neigung = float(b.x) / 65535. * 1.5707963, si = sin(neigung), co = cos(neigung);
@@ -72,10 +175,10 @@ void main(){
     vec3 n = normalize(n0 + quer * rn.x + auf * rn.y);
     float hoch = float(b.y) * .01 + vUV.y;        // Höhe über dem Gelände
     vec2 lk = lichtkarte(m);
-    float so = max(dot(n, uSonne), 0.) * smoothstep(-1.7, -.5, hoch - lk.x), ao = mix(1., r.z, .7 * smoothstep(140., 30., weit));
+    float s = max(dot(n, uSonne), 0.); if (s > 0.) s *= sonnig(vWelt, n0, smoothstep(-1.7, -.5, hoch - lk.x)); float ao = mix(1., r.z, .7 * smoothstep(140., 30., weit));
     vec3 hv = normalize(uSonne - blick);
-    vec3 l = SONNENLICHT * so + (HIMMELSLICHT * (.75 + .5 * n.y) + vec3(.06, .055, .045) * (1. - n.y)) * ao;
-    k = k * l + (SONNENLICHT * so * pow(max(dot(n, hv), 0.), 30.) * .8 + himmelsfarbe(reflect(blick, n)) * (.04 + .96 * pow(1. - max(dot(-blick, n), 0.), 5.)) * .4) * st.w;
+    vec3 l = SONNENLICHT * s + (HIMMELSLICHT * (.75 + .5 * n.y) + vec3(.06, .055, .045) * (1. - n.y)) * ao;
+    k = k * l + (SONNENLICHT * s * pow(max(dot(n, hv), 0.), 30.) * .8 + himmelsfarbe(reflect(blick, n)) * (.04 + .96 * pow(1. - max(dot(-blick, n), 0.), 5.)) * .4) * st.w;
     bild = ausgabe(dunst(k, vWelt));
     return;
   }
@@ -84,181 +187,209 @@ void main(){
   vec2 lk = lichtkarte(m + vec2(N.x, -N.z) * 1.6);
 
   if (typ == 14u) {                               // ---------- Dachrinne und Dachkasten
-    float s = max(dot(N, uSonne), 0.);
+    vec3 wand = farbe(d.z, d.w);
+    float s = max(dot(N, uSonne), 0.) * sonnig(vWelt, N, 1.);
     vec3 l = SONNENLICHT * s + HIMMELSLICHT * (.6 + .6 * max(N.y, 0.)) + vec3(.13, .12, .10) * (1. - .5 * abs(N.y)) * (N.y < -.5 ? 1.6 : 1.);
-    if ((c.y >> 8) > 0u) l = (vec3(.115, .112, .10) + .035 * N.y) * (1. + .25 * (korn.r - .5));       // im Torbogen ist es dunkel
+    if ((c.y >> 8) > 0u) l = (vec3(.115, .112, .10) + .035 * N.y) * (1. + .25 * (texture(tRauschen, vUV * .37).r - .5));       // im Torbogen ist es dunkel
     bild = ausgabe(dunst(wand * l, vWelt));
     return;
   }
 
   // ---------- Wand
-  uvec4 e = tab(4);
+  uvec4 e = tab(4), g = tab(5);
   W = float(b.x) * .01; HL = float(b.y) * .01; HR = float(b.z) * .01; HA = float(b.w) * .01; UA = float(c.x) * .01;
-  uint fl = c.y >> 8;
-  float n = float(c.z & 255u), dichte = float(c.z >> 8) / 255.;
-  float eg = float(c.w & 255u) * .02, gh = max(float(c.w >> 8) * .02, 1.);
-  float fb = float(d.x & 255u) * .02, fh = float(d.x >> 8) * .1;
-  float brh = float(d.y & 255u) * .1, ab = float(d.y >> 8) * .1;
-  vec3 gew = farbe(e.x, e.y), lad = vec3(e.y >> 8, e.z & 255u, e.z >> 8) / 255.; lad *= lad;
-  float tuer = float(e.w & 255u), sockel = float(e.w >> 8) * .02;
-  bool laden = (fl & 1u) > 0u, laeden = (fl & 2u) > 0u, alt = (fl & 4u) > 0u;
-  float u = vUV.x, v = vUV.y, fu = max(fuv.x, 1e-3), fv = max(fuv.y, 1e-3);
-  float nah = smoothstep(.12, .03, max(fu, fv));  // 1 = so nah, dass man Kleinteile sieht
-  float oben = dachkante(u);
-  float traufe = min(HL, HR); if (HA - traufe < 1.2) traufe = HA;
+  uint fl = c.y >> 8, stoff = c.z & 255u;
+  float sockel = float(c.z >> 8) * .02, gb = float(c.w >> 8) * .01, anteil = float(d.y >> 8) / 255.; saat = float(c.w & 255u);
+  vec3 wand = farbe(d.x, d.y), sockelfarbe = farbe(d.z, d.w), gew = farbe(e.x, e.y), lad = vec3(e.y >> 8, e.z & 255u, e.z >> 8) / 255.; lad *= lad;
+  float egh = float(d.w >> 8) * .1;
+  if (e.w > 0u && vUV.y < egh) { wand = vec3(e.w >> 11, (e.w >> 5) & 63u, e.w & 31u) / vec3(31., 63., 31.); wand *= wand; stoff = g.w >> 8; }                     // Erdgeschoss aus anderem Stoff
+  float u = vUV.x, v = vUV.y; fu = max((abs(ux.x) + abs(uy.x)) * .85, 5e-4); fv = max((abs(ux.y) + abs(uy.y)) * .85, 5e-4);
+  nah = smoothstep(.07, .02, max(fu, fv));        // 1 = so nah, dass man Kleinteile sieht
+  float oben = dachkante(u), traufe = min(HL, HR); if (HA - traufe < 1.2) traufe = HA;
+  vec3 R = vec3(N.z, 0., -N.x);
+  bl = vec3(dot(blick, R), blick.y, max(-dot(blick, N), .04)); so = vec3(dot(uSonne, R), uSonne.y, dot(uSonne, N));
 
-  // Putz mit leichten Flecken, Sockel, Gesims und Eckquader
-  vec3 k = wand * (1. + (fleck.g - .5) * .16 + (korn.r - .5) * .13 * nah);
+  // Licht: Sonne mit Schattenwurf aus der Licht-Karte und scharfer Schattenkante unter dem Dachüberstand
+  himmel = mix(lk.y, 1., clamp(v / 16., 0., 1.));
+  float s0 = smoothstep(-.7, .7, v - lk.x), rand = 1. - .40 * exp(-max(oben - v, 0.) * 2.4), fuss = .74 + .26 * smoothstep(0., 1.4, v);
+  if ((fl & 2u) > 0u && so.z > .02) { float w = (HA - traufe > .5 ? .2 : .42) / so.z, kante = dachkante(clamp(u + so.x * w, 0., W)) - so.y * w; s0 *= 1. - smoothstep(-.02 - fv, .02 + fv, v - kante); }
+  s0 = so.z > 0. ? so.z * sonnig(vWelt, N, s0) : 0.;
+  sonne0 = SONNENLICHT * s0;
+  hauch = (HIMMELSLICHT * (.35 + .65 * himmel) * .95 + vec3(.165, .150, .125) * (.35 + .65 * himmel)) * rand * fuss;
+
+  // Oberfläche der Wand: Putz, Klinker, Stein, Holz …
+  vec4 st = uWand[stoff]; vec2 uv = vec2(u + saat * .37, v) / st.y, gx = ux / st.y, gy = uy / st.y;
+  vec3 t = textureGrad(tBau, vec3(uv, st.x), gx, gy).rgb / .35, r = textureGrad(tBauRelief, vec3(uv, st.x), gx, gy).rgb;
+  vec4 fleck = texture(tRauschen, vec2(u, v) * .021 + saat * .31), lauf = textureLod(tRauschen, vec2(u * .16 + saat * .17, v * .012 + saat * .29), 1.5);
+  float glatt = stoff < 2u || stoff > 10u ? 1. : 0.;             // Putz und Platten
+  vec3 k = wand * mix(vec3(1.), t, glatt > 0. ? .55 : .95) * (1. + (fleck.g - .5) * .13), licht = sonne0 + hauch; float relief = st.z * smoothstep(70., 12., weit);
+  if (glatt > 0.) k *= 1. - .10 * smoothstep(.55, .9, lauf.r) * smoothstep(2.8, 0., oben - v) - .10 * smoothstep(1.1, .0, v - sockel) * (.4 + lauf.g);           // Regenfahnen und Spritzwasser
   float dunkel = 1.;
-  if (typ == 5u) {                                // Halle: Blechprofil
-    k *= 1. - .16 * (reihe(u / .28, fu / .28, 0., .3) - .3);
-    k *= 1. - .3 * (reihe(v / 3., fv / 3., 0., .02) - .02);
+  float glaswand = 0.;
+  if (stoff == 11u) k *= 1. - .42 * nah * max(reihe(u / 1.25, fu / 1.25, 0., .010), reihe((v - sockel) / .92, fv / .92, 0., .013));       // Fassadenplatten mit Fugen
+  else if (stoff == 12u) {                        // Glasfassade: Scheiben zwischen schmalen Metallprofilen, je Stockwerk ein dunkles Brüstungsfeld
+    glaswand = reihe(u / 1.3, fu / 1.3, .025, .975) * reihe((v - sockel) / 3.4, fv / 3.4, .012, .988) * (1. - .9 * streifen(fract((v - sockel) / 3.4) * 3.4, fv, .94, .99)) * step(sockel, v) * step(v, oben - .25);
+    k = mix(k, vec3(.17, .18, .19), .75);
   }
-  if (typ != 5u && typ != 0u) {
-    float so = streifen(v, fv, -9., sockel);
-    k = mix(k, alt ? gew * .92 : k * .62 + .02, so * (typ == 6u ? .4 : .85));
+  // Sockel
+  if (sockel > .02) { float q = streifen(v, fv, -9., sockel); vec3 z = sockelfarbe * mix(vec3(1.), textureGrad(tBau, vec3(vec2(u, v) / 2., uWand[1].x), ux / 2., uy / 2.).rgb / .35, .6); k = mix(k, z, q); dunkel *= 1. - .28 * nah * streifen(v, fv, sockel - .012, sockel + .004); if (q > .5) relief *= .6; }
+  // Ecksteine und Gesimse
+  if ((fl & 4u) > 0u) {
+    float lang = mix(.5, mix(.62, .38, step(.5, fract(v / .72))), nah), q = (streifen(u, fu, 0., lang) + streifen(W - u, fu, 0., lang)) * step(v, traufe) * step(sockel, v);
+    k = mix(k, gew * mix(vec3(1.), t, .5) * (1. - .4 * nah * reihe(v / .36, fv / .36, 0., .045)), q);
   }
-  if (alt && n > 0.) {
-    float ecke = mod(saat, 3.) < 1. && W > 5. ? 1. : 0.;
-    float lang = mix(.5, mix(.62, .38, step(.5, fract(v / .72))), nah);
-    float q = (streifen(u, fu, 0., lang) + streifen(W - u, fu, 0., lang)) * ecke * step(v, traufe);
-    k = mix(k, gew * (1. - .3 * nah * reihe(v / .36, fv / .36, 0., .07)), q * .9);
-    float gesims = streifen(v, fv, traufe - .34, traufe - .06) * step(HA - .4, traufe + 5.) + streifen(v, fv, sockel + eg - .14, sockel + eg + .04) * step(mod(saat, 5.), 2.5);
-    k = mix(k, gew, clamp(gesims, 0., 1.) * .8);
-    dunkel *= 1. - .35 * streifen(v, fv, traufe - .46, traufe - .34) * nah;
+  if ((fl & 8u) > 0u) {                           // Traufgesims
+    float q = streifen(v, fv, traufe - .36, traufe) * step(HA - .4, traufe + 5.); k = mix(k, gew * (.86 + .2 * streifen(v, fv, traufe - .16, traufe)), q); dunkel *= 1. - .42 * smoothstep(.16, 0., traufe - .36 - v) * step(v, traufe - .36) * (.4 + .6 * step(.01, s0));
   }
+  if ((fl & 16u) > 0u) { float q = streifen(v, fv, egh - .1, egh + .12); k = mix(k, gew * 1.05, q); dunkel *= 1. - .35 * smoothstep(.12, 0., egh - .1 - v) * step(v, egh - .1); }          // Stockwerksgesims
 
-  // Fenster
-  vec3 spiegel = reflect(blick, N);
-  float fresnel = .06 + .94 * pow(1. - clamp(dot(-blick, N), 0., 1.), 5.);
-  vec3 himmelbild = himmelsfarbe(normalize(vec3(spiegel.x, abs(spiegel.y) + .08, spiegel.z))) * (.35 + .65 * lk.y);
-  vec3 glas = mix(vec3(.022, .027, .032), himmelbild, clamp(fresnel * 1.5 + .05, 0., .9));
-  if (typ == 4u && n > 0.) {                      // Kirche: hohe Rundbogenfenster
-    float zb = W / n, x = (fract(u / zb) - .5) * zb, unten = brh, spitze = brh + fh, r = fb * .5;
-    float ff = max(fu, fv);
-    float dist = v < spitze - r ? max(abs(x) - r, unten - v) : length(vec2(x, v - spitze + r)) - r;
-    float dr = v < spitze - r ? max(abs(x) - r - .3, unten - .3 - v) : length(vec2(x, v - spitze + r)) - r - .3;
-    float da = clamp(.5 - dist / ff, 0., 1.), rahmen = clamp(.5 - dr / ff, 0., 1.);
-    k = mix(k, gew * 1.05, rahmen * .8);
-    float sprossen = max(reihe(x / .5 + .25, fu / .5, 0., .08), reihe(v / .6, fv / .6, 0., .07));
-    k = mix(k, mix(glas, vec3(.05), sprossen * nah), da);
-  } else if (n > 0.) {
-    float zb = (W - .9) / n, x = (u - .45) / zb, fx = fu / zb;
-    bool erd = v < sockel + eg;
-    float basis = erd ? sockel : sockel + eg, hoch = erd ? eg : gh;
-    float y = erd ? (v - sockel) / eg : (v - sockel - eg) / gh, fy = fv / hoch;
-    float i = floor(x), j = erd ? 0. : floor(y) + 1.;
-    float innen = step(0., x) * step(x, n) * step(0., v - sockel);
-    if (erd) y = clamp(y, 0., .9999);
-    // Fenster nur dort, wo über ihnen noch Wand ist (Giebel!) und nichts davorsteht
-    float um = .45 + (i + .5) * zb, vo = basis + (erd ? 0. : floor(y) * gh) + brh + fh, vu = vo - fh;
-    float platz = step(vo + .22, min(dachkante(um - fb * .5), dachkante(um + fb * .5))) * step(ab, vu);
-    vec2 zelle = vec2(i, j) + saat;
-    float z1 = zufall(zelle), z2 = zufall(zelle + 37.7), da = platz * step(z1, dichte);
-    float mittel = step(v + .5, oben) * step(ab, v) * dichte;
-    float fern = smoothstep(.35, .9, max(fx, fy));
-    bool istTuer = erd && i == tuer;
-    da = mix(istTuer ? 0. : da, mittel, fern) * innen;
-    if (laden && erd) da = 0.;
+  if (glaswand > 0.) { bool dicht = fract((v - sockel) / 3.4) < .28; vec3 q = glasfarbe(dicht ? wand * .25 * licht : zimmer(vec2(mod(u, 1.3), fract((v - sockel) / 3.4) * 3.4), 1.3, 3.4, vec2(zufall(floor(vec2(u / 5.2, v / 3.4))), .3)), N); k = mix(k, q / max(licht, vec3(.02)), glaswand); relief *= 1. - glaswand; }
 
-    float h = hoch, xb = fb / zb * .5, r1 = .13 / zb;
-    float fX = reihe(x, fx, .5 - xb, .5 + xb), fY = reihe(y, fy, brh / h, (brh + fh) / h);
-    if (alt || typ == 1u) {                       // Fenstergewände und Fensterbank
-      float gX = reihe(x, fx, .5 - xb - r1, .5 + xb + r1), gY = reihe(y, fy, (brh - .16) / h, (brh + fh + (alt ? .17 : .06)) / h);
-      k = mix(k, alt ? gew : min(k * 1.25 + .05, vec3(.86)), gX * gY * da * (alt ? .95 : .6));
-      dunkel *= 1. - .4 * nah * da * reihe(x, fx, .5 - xb - r1, .5 + xb + r1) * reihe(y, fy, (brh - .24) / h, (brh - .16) / h);
-    }
-    if (laeden && traufe < 11.5) {                // Fensterläden
-      float br = fb * .5 / zb, sX = reihe(x, fx, .5 - xb - r1 - br, .5 - xb - r1 * .6) + reihe(x, fx, .5 + xb + r1 * .6, .5 + xb + r1 + br);
-      k = mix(k, lad * (1. - .35 * nah * reihe(v / .07, fv / .07, 0., .4)), clamp(sX, 0., 1.) * fY * da * step(fb * 2.1, zb));
-    }
-    vec3 rahmen = z2 < -1. ? k : mix(vec3(.80, .79, .76), vec3(.16, .12, .09), step(.86, fract(saat * .137)) * step(.5, float(typ != 7u)));
-    if (typ == 2u || typ == 3u) rahmen = mix(vec3(.72), vec3(.07, .075, .08), step(.45, fract(saat * .137)));
-    k = mix(k, rahmen, fX * fY * da);
-    float s = .065 / zb, t = .035 / zb;           // Glasflächen zwischen Rahmen und Sprossen
-    float gX = typ == 3u ? reihe(x * 2., fx * 2., .04, .96) * step(.5 - xb, fract(x)) : reihe(x, fx, .5 - xb + s, .5 - t) + reihe(x, fx, .5 + t, .5 + xb - s);
-    if (typ == 3u) gX = min(gX, fX);
-    float teil = alt ? .66 : 2.;
-    float gY = alt ? reihe(y, fy, (brh + .07) / h, (brh + fh * teil - .03) / h) + reihe(y, fy, (brh + fh * teil + .04) / h, (brh + fh - .07) / h)
-                   : reihe(y, fy, (brh + .07) / h, (brh + fh - .07) / h);
-    float yf = (fract(y) * h - brh) / fh;         // 0 = Fensterbank, 1 = Sturz
-    vec3 vorhang = vec3(.42, .40, .36) * (.35 + .4 * lk.y) * (.75 + .25 * sin(u * 34. + saat));
-    vec3 scheibe = mix(glas, vorhang, (1. - fern) * step(z2, .34) * step(.18 + z1 * .3, yf) * .55);
-    scheibe = mix(scheibe, scheibe * .25, (1. - fern) * smoothstep(.80, .90, yf) * .8);   // Schatten der Laibung
-    k = mix(k, scheibe, clamp(gX, 0., 1.) * clamp(gY, 0., 1.) * da);
-
-    if (laden && erd) {                           // Schaufenster mit Schild darüber
-      float ns = max(1., floor(W / 2.7)), sb = W / ns, sx = u / sb, sf = fu / sb;
-      float oberk = min(eg - .55, 3.1) + sockel;
-      float fenster = reihe(sx, sf, .16 / sb, 1. - .16 / sb) * streifen(v, fv, .42, oberk);
-      vec3 stein = mix(gew, wand * .75, step(.4, fract(saat * .71)));
-      k = mix(k, stein, streifen(v, fv, -9., oberk + .08) * .85);
-      vec2 fach = vec2(floor(sx * 4.), floor(v / .62)); float wz = zufall(fach + saat), wf = 1. - smoothstep(.15, .5, max(sf * 4., fv / .62));
-      vec3 innenlicht = vec3(.16, .13, .10) * (.45 + .55 * smoothstep(.4, oberk, v));                      // dunkler Laden, oben Lampen
-      innenlicht = mix(innenlicht, mix(vec3(.42, .36, .28), vec3(fract(wz * 7.3), fract(wz * 3.1), fract(wz * 5.7)) * .45, .5),
-        wf * step(.45, wz) * step(v, oberk - .9) * reihe(sx * 4., sf * 4., .18, .82) * reihe(v / .62, fv / .62, .1, .7) * .55);
-      innenlicht += vec3(.95, .80, .55) * wf * streifen(v, fv, oberk - .34, oberk - .22) * reihe(sx * 2., sf * 2., .3, .7) * .7;
-      k = mix(k, mix(vec3(.05), mix(innenlicht, himmelbild, clamp(fresnel * 1.4 + .06, 0., .85)), reihe(sx, sf, .22 / sb, 1. - .22 / sb) * streifen(v, fv, .5, oberk - .07)), fenster);
-      float schild = streifen(v, fv, oberk + .12, oberk + .62) * streifen(u, fu, .3, W - .3);
-      float f = fract(saat * .381);
-      vec3 sf3 = f < .3 ? vec3(.045) : f < .5 ? vec3(.75, .74, .70) : f < .62 ? vec3(.38, .05, .04) : f < .74 ? vec3(.04, .12, .22) : f < .84 ? vec3(.05, .16, .09) : wand * .8;
-      k = mix(k, sf3, schild * .9);
-      dunkel *= 1. - .3 * streifen(v, fv, oberk - .12, oberk + .12);
-    }
-    if (istTuer || (tuer < 250. && erd && fern > 0.)) {   // Haustür
-      float tx = u - (.45 + (tuer + .5) * zb), tb = min(1.15, zb * .7) * .5, th = min(2.35, traufe - .2);
-      float a = streifen(tx, fu, -tb - .14, tb + .14) * streifen(v, fv, -.5, th + .16), q = streifen(tx, fu, -tb, tb) * streifen(v, fv, .02, th);
-      float f = fract(saat * .557);
-      vec3 holz = f < .35 ? vec3(.13, .065, .032) : f < .55 ? vec3(.055, .085, .06) : f < .75 ? vec3(.05, .055, .065) : vec3(.55, .54, .50);
-      k = mix(k, gew, a * .9);
-      k = mix(k, holz * (1. - .5 * nah * (reihe(tx / tb * 1.5 + .5, fu / tb * 1.5, 0., .06) + reihe(v / .8, fv / .8, 0., .05))), q);
-      k = mix(k, glas, streifen(abs(tx), fu, .06, tb - .12) * streifen(v, fv, th - .55, th - .1) * .9);
-    }
-  } else if (typ == 6u && W > 2.2 && HL < 3.6 && W < 7.) {   // Garage: Tor
-    float q = streifen(u, fu, .3, W - .3) * streifen(v, fv, .05, min(2.15, traufe - .2)) * step(mod(saat, 4.), 1.5);
-    k = mix(k, vec3(.55, .56, .55) * (1. - .25 * nah * reihe(v / .42, fv / .42, 0., .06)), q);
+  // ---------- Das nächste Fenster, die nächste Tür suchen
+  int start = int(g.x | g.y << 16), zeilen = int(g.z & 255u); float best = 9., nr = 0.; uvec4 E = uvec4(0u); vec4 kasten = vec4(0.);
+  for (int i = 0; i < zeilen; i++) {
+    int q = start + i; uvec2 z = texelFetch(uReihe, ivec2(q % ${BR}, q / ${BR}), 0).rg; float y0 = float(z.x & 65535u) * .01, y1 = float(z.x >> 16) * .01;
+    if (v < y0 - .4) break; if (v > y1 + .35) continue;
+    int s = int(z.y & 0xffffffu), lo = 0, hi = int(z.y >> 24) - 1;
+    for (int r = 0; r < 8 && lo < hi; r++) { int mi = (lo + hi + 1) >> 1, w = s + mi; if (float(texelFetch(uTeil, ivec2(w % ${BR}, w / ${BR}), 0).z & 65535u) * .01 <= u) lo = mi; else hi = mi - 1; }
+    s += lo; uvec4 a = texelFetch(uTeil, ivec2(s % ${BR}, s / ${BR}), 0); vec4 ka = vec4(a.x & 65535u, a.y & 65535u, a.x >> 16, a.y >> 16) * .01 + vec4(0., y0, 0., y0);
+    float ab = max(max(ka.x - u, u - ka.z), max(ka.y - v, v - ka.w)); if (ab < best) { best = ab; E = a; kasten = ka; nr = float(i * 64 + lo); }
   }
-
-  // Licht: Sonne mit echtem Schattenwurf aus der Licht-Karte, Himmel und Widerschein vom Boden
-  float sonnig = smoothstep(-.7, .7, v - lk.x);
-  float s = max(dot(N, uSonne), 0.);
-  float himmel = mix(lk.y, 1., clamp(v / 16., 0., 1.));
-  float rand = 1. - .42 * exp(-max(oben - v, 0.) * 2.6);          // Schatten unter der Traufe
-  float fuss = .72 + .28 * smoothstep(0., 1.6, v);
-  vec3 licht = SONNENLICHT * s * sonnig * mix(rand, 1., .35) + (HIMMELSLICHT * (.35 + .65 * himmel) * .95 + vec3(.165, .150, .125) * (.35 + .65 * himmel)) * rand * fuss;
-  bild = ausgabe(dunst(k * licht * dunkel, vWelt));
+  if ((fl & 32u) > 0u && v > max(egh, zeilen > 1 ? 2.7 : .0) && v < oben) {       // Fachwerk: Stockwerksbalken, Riegel, Ständer neben den Fenstern, Streben an den Ecken
+    float d = .10, t = 0., y0 = kasten.y, y1 = kasten.w; bool nahe = best < 1.6; float yo = nahe ? y1 + .38 : traufe - .2, z0 = nahe ? y0 - .95 : yo - 2.6;
+    t = max(streifen(v, fv, yo, yo + .24), streifen(v, fv, z0 - .1, z0 + .14)); t = max(t, streifen(abs(v - traufe + .1), fv, -1., .12));
+    if (nahe) t = max(t, max(streifen(v, fv, y0 - .2, y0 - .06), streifen(v, fv, y1 + .02, y1 + .14)) );
+    float g = 1.18, n = floor(W / g + .5), x = u / W * n, ab = abs(fract(x + .5) - .5) * W / n; if (nahe && u > kasten.x - .3 && u < kasten.z + .3) ab = 9.;
+    t = max(t, clamp((.085 - ab) / fu + .5, 0., 1.)); if (nahe) t = max(t, max(streifen(u, fu, kasten.x - .17, kasten.x - .02), streifen(u, fu, kasten.z + .02, kasten.z + .17)) * step(z0, v) * step(v, yo));
+    float ecke = min(u, W - u), str = abs(ecke - .1 - (yo - v) / max(yo - z0, .5) * 1.0); if (ecke < 1.2) t = max(t, clamp((.075 - str * .9) / fu + .5, 0., 1.) * step(z0, v) * step(v, yo));
+    vec2 q = vec2(u, v) * vec2(3., 3.); vec3 holz = mix(vec3(.085, .045, .025), vec3(.16, .085, .05), step(.5, fract(saat * .37))) * (.7 + .6 * texture(tRauschen, q * .09).g); t *= step(.0, d); k = mix(k, holz, t); dunkel *= 1. - .35 * nah * (1. - t) * smoothstep(.0, 1., t); relief *= 1. - .6 * t;
+  }
+  vec3 ganz = vec3(0.); float da = 0.;
+  if (best < 1.6) {
+    float x0 = kasten.x, y0 = kasten.y, x1 = kasten.z, y1 = kasten.w, w = x1 - x0, h = y1 - y0; uint art = (E.z >> 16) & 255u; int teil = int(E.z >> 24); uint ff = (E.w >> 8) & 255u;
+    float zu = float(E.w & 127u) / 100.; vec3 pal = uPal[int((E.w >> 16) & 15u)], pal2 = uPal[int((E.w >> 20) & 15u)]; vec2 z = vec2(zufall(vec2(nr, saat)), zufall(vec2(saat + 3.7, nr * 1.7)));
+    float fern = smoothstep(.30, .75, max(fu / w, fv / h));
+    if ((E.w & 128u) == 0u && art == 0u) { float q = zufall(vec2(nr * 3.1, saat * 1.3)); zu = q < .10 ? 1. : q < .17 ? .55 : q < .26 ? .22 : 0.; if ((ff & 2u) > 0u) zu = 0.; }        // Rollladen: zufällig verteilt, wenn kein Foto etwas anderes zeigt
+    if (art == 0u || art == 1u || art == 2u || art == 5u || art == 6u) {
+      if ((ff & 4u) > 0u && gb > 0.) {            // Einfassung aus Sandstein oder Putz
+        float q = streifen(u, fu, x0 - gb, x1 + gb) * streifen(v, fv, art == 0u ? y0 - gb * .9 : y0 - .3, y1 + gb), i = max(max(x0 - u, u - x1), max(y0 - v, v - y1));
+        float kante = nah * (streifen(i, fu, gb - .02, gb) * .25 - streifen(i, fu, 0., .012) * .3); k = mix(k, gew * mix(vec3(1.), t, .45) * (1. - kante), q); dunkel *= 1. - .22 * nah * streifen(u, fu, x0 - gb, x1 + gb) * smoothstep(.09, 0., y0 - gb * .9 - v) * step(v, y0 - gb * .9);
+      }
+      if (art == 0u && (ff & 8u) > 0u) {          // Fensterbank mit Schatten darunter und Regenfahnen an den Enden
+        float q = streifen(u, fu, x0 - .05, x1 + .05), bank = q * streifen(v, fv, y0 - .055, y0); vec3 metall = (ff & 4u) > 0u ? gew : mix(vec3(.50, .50, .49), vec3(.32, .31, .29), step(.6, fract(saat * .23)));
+        k = mix(k, metall, bank); licht = mix(licht, SONNENLICHT * s0 * 1.05 + hauch * 1.2, bank); float sch = so.z > .05 ? clamp(.045 * so.y / so.z, .03, .16) : .05; dunkel *= 1. - (.12 + .5 * step(.02, s0)) * q * streifen(v, fv, y0 - .055 - sch, y0 - .055);
+        if (glatt > 0.) k *= 1. - .16 * nah * smoothstep(1.0, .0, y0 - v) * step(v, y0 - .06) * (smoothstep(.09, .0, abs(u - x0 + .02)) + smoothstep(.09, .0, abs(u - x1 - .02))) * lauf.a;
+      }
+      if ((ff & 1u) > 0u) {                       // Klappläden
+        float l = w * .5, a = streifen(u, fu, x0 - l - .03, x0 - .03) + streifen(u, fu, x1 + .03, x1 + l + .03), q = a * streifen(v, fv, y0 - .02, y1 + .02), x = u < x0 ? (u - x0 + l + .03) : (u - x1 - .03);
+        float lam = streifen(x, fu, .06, l - .06) * (streifen(v, fv, y0 + .06, y0 + h * .48) + streifen(v, fv, y0 + h * .53, y1 - .06));
+        float ve = so.z > .05 ? .04 * so.x / so.z : 0.; dunkel *= 1. - .45 * step(.02, s0) * (1. - q) * (streifen(u + ve, fu, x0 - l - .03, x0 - .03) + streifen(u + ve, fu, x1 + .03, x1 + l + .03)) * streifen(v, fv, y0 - .08, y1);
+        k = mix(k, lad * (1. - lam * nah * .5 * reihe(v / .045, fv / .045, 0., .45)) * (1. - .25 * nah * (1. - lam) * streifen(x, fu, .05, .06)), q); relief *= 1. - q;
+      }
+    }
+    if (art == 4u) {                              // Balkon: aus der Nähe steht hier echte Geometrie, das Bild an der Wand dient der Ferne
+      float weg = smoothstep(150., 190., weit), q = streifen(u, fu, x0, x1); vec3 br = uPal[int((E.w >> 16) & 15u)];
+      k = mix(k, br, weg * q * streifen(v, fv, y0, y0 + 1.05)); dunkel *= 1. - (.35 + .2 * step(.02, s0)) * q * mix(streifen(v, fv, y0 - 1.3, y0 - .1), streifen(v, fv, y0 - 1.3, y0 - .1) * .8, weg);
+    } else {
+      da = streifen(u, fu, x0, x1) * streifen(v, fv, y0, y1); float bogen = 0.;
+      if (art == 5u || art == 6u || (ff & 16u) > 0u) {                  // oben rund
+        float r = w * .5, y = v - (y1 - r); if (y > 0.) { float q = length(vec2(u - .5 * (x0 + x1), y)) - r; da = clamp(.5 - q / max(fu, fv), 0., 1.) * streifen(u, fu, x0, x1); if (gb > 0. && q > 0.) k = mix(k, wand * t, clamp((q - gb) / max(fu, .001) + .5, 0., 1.) * step(q, r)); }
+      }
+      if (da > 0.) {
+        float tief = art == 0u ? (gb > .05 ? .16 : .11) : art == 1u ? .20 : art == 2u ? .12 : art == 3u ? .16 : .3;
+        vec2 p = clamp(vec2(u - x0, v - y0), vec2(0.), vec2(w, h)), q = p + bl.xy * tief / bl.z;
+        vec2 schatten = so.z > .02 ? so.xy * tief / so.z : vec2(99.);
+        if (fern < .98 && (q.x < 0. || q.x > w || q.y < 0. || q.y > h)) {       // Laibung
+          vec2 a = vec2((bl.x > 0. ? w - p.x : -p.x) / (abs(bl.x) < 1e-4 ? 1e-4 : bl.x), (bl.y > 0. ? h - p.y : -p.y) / (abs(bl.y) < 1e-4 ? 1e-4 : bl.y)); float s = min(a.x, a.y), t2 = s * bl.z; vec2 P = p + bl.xy * s; bool seite = a.x < a.y;
+          float ns = seite ? (bl.x > 0. ? -so.x : so.x) : (bl.y > 0. ? -so.y : so.y); vec2 aus = P + (so.z > .02 ? so.xy * t2 / so.z : vec2(99.)); float hell = step(0., aus.x) * step(aus.x, w) * step(0., aus.y) * step(aus.y, h);
+          vec3 f = !seite && bl.y < 0. && art == 0u ? vec3(.46) : gb > 0. && (ff & 4u) > 0u ? gew : wand;
+          ganz = f * (SONNENLICHT * max(ns, 0.) * hell * step(.01, s0) + hauch * (seite ? .8 : bl.y > 0. ? .55 : 1.1) * mix(1., .72, t2 / tief));
+        } else {
+          q = clamp(q, vec2(0.), vec2(w, h)); vec2 aus = q + schatten; float weich = max(fu, .004), hell = s0 > .001 ? clamp((min(aus.x, w - aus.x)) / weich + .5, 0., 1.) * clamp((min(aus.y, h - aus.y)) / weich + .5, 0., 1.) : 0.; hell = mix(hell, .6, fern);
+          if (art == 0u) ganz = fenster(q, w, h, teil, zu, pal, pal2, z, hell, N, fern);
+          else if (art == 1u || art == 6u) ganz = haustuer(q, w, h, art == 6u ? 3 : teil, pal, z, hell, N);
+          else if (art == 2u) ganz = schaufenster(q, w, h, teil, pal, z, hell, N);
+          else if (art == 3u) ganz = garagentor(q, w, h, teil, pal, hell);
+          else {                                   // Kirchenfenster: Bleiglas
+            float gl = 1. - max(reihe(q.x / .42, fu / .42, 0., .09), reihe(q.y / .55, fv / .55, 0., .07)) * nah, r = zufall(floor(q / vec2(.14, .18)) + saat); ganz = mix(vec3(.05) * (sonne0 + hauch), glasfarbe(mix(vec3(.05, .055, .06), vec3(fract(r * 5.), fract(r * 11.), fract(r * 17.)) * .10, .5 * nah), N), gl);
+          }
+          float ao = mix(1., .72, nah * (1. - smoothstep(0., .10, min(min(q.x, w - q.x), h - q.y)))); ganz *= ao;
+        }
+      }
+    }
+  }
+  // Feines Relief nur auf der freien Wand
+  vec2 rn = (r.xy * 2. - 1.) * relief; float bump = s0 > .001 ? max(dot(normalize(vec3(rn, 1.)), so), 0.) / max(so.z, .05) : 1. + dot(rn, vec2(.0, .35));
+  vec3 aus = k * dunkel * (glatt > 0. ? mix(licht, licht * clamp(bump, .3, 1.8), .7) : sonne0 * clamp(bump, .2, 2.) + hauch * mix(1., r.z, .6 * smoothstep(60., 10., weit)));
+  if (stoff == 9u) aus += (sonne0 * pow(max(dot(reflect(blick, N), uSonne), 0.), 24.) + spiegelbild(reflect(blick, N)) * .06) * .6;             // Blech glänzt
+  // ganz weit weg: Fenster sind kleiner als ein Bildpunkt, dann zählt nur ihr Anteil an der Fläche
+  float klein = zeilen > 0 ? smoothstep(.7, 1.6, max(fu, fv)) : 0.;
+  if (klein > 0.) { aus = mix(aus, k * licht, klein); ganz = mix(ganz, glasfarbe(vec3(.03), N) * .75 + .2 * hauch, klein); da = mix(da, anteil * step(v, oben), klein); }
+  bild = ausgabe(dunst(mix(aus, ganz, da), vWelt));
 }`;
 
 // Dachbeläge: Name der Lage in material.json (mit * = Bodenstoff), Reihenfolge wie in pipeline/haeuser_bauen.py
 const DACH = ['putz', '*kies', '*strasse_neu', '*wiese', 'wellblech', 'ziegel', 'ziegel_neu', 'ziegel_grau', 'biber', 'schiefer', 'schiefer_rund', 'putz', 'schiefer'];
+// Wandstoffe, Reihenfolge wie STOFFE in pipeline/fassade.py ("platten" und "glas" zeichnet die Grafikkarte selbst)
+const WAND = ['putz', 'putz_rau', 'klinker', 'backstein', 'sandstein', 'quader', 'bruchstein', 'mauer', 'bretter', 'wellblech', 'schiefer', 'putz', 'putz', 'putz', 'putz', 'putz'];
+const SAUM = 14;
 
-export function baueHaeuser(daten, stoffe) {
+// Wandlisten für alles, was aus der Nähe echte Form bekommt (Balkone, Vordächer, Fensterbänke, Schilder …), siehe anbauten.js
+export const listen = {};
+
+const ganzzahlig = (a, b, h, format, art, typ = THREE.UnsignedIntType) => { const t = new THREE.DataTexture(a, b, h, format, typ); t.internalFormat = art; t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; };
+
+/** Geschosse und Teile in Texturen packen. Gleiche Geschosse teilen sich ihre Liste. */
+function packeListen(f) {
+  const { rz, ry, rwie, ex, eb, ey, eh, ea, et, ez, ef, ec } = f, reihen = ry.length, teile = ex.length, anfang = new Uint32Array(reihen);
+  const rt = new Uint32Array(BR * 2 * Math.ceil(reihen / BR)), tt = new Uint32Array(BR * 4 * Math.ceil(teile / BR));
+  for (let i = 0, p = 0; i < reihen; i++) {
+    const n = rz[i]; let s;
+    if (rwie[i]) s = anfang[i - rwie[i]];
+    else {
+      s = p; p += n;
+      for (let k = s; k < p; k++) {
+        const grenze = k === s ? 0 : Math.max(0, Math.round((ex[k - 1] + eb[k - 1] + ex[k]) / 2)), o = k * 4;
+        tt[o] = ex[k] | (ex[k] + eb[k]) << 16; tt[o + 1] = ey[k] | (ey[k] + eh[k]) << 16; tt[o + 2] = grenze | ea[k] << 16 | et[k] << 24; tt[o + 3] = ez[k] | ef[k] << 8 | ec[k] << 16;
+      }
+    }
+    anfang[i] = s; let hoch = 0; for (let k = s; k < s + n; k++) hoch = Math.max(hoch, ey[k] + eh[k]);
+    rt[i * 2] = ry[i] | (ry[i] + hoch) << 16; rt[i * 2 + 1] = s | n << 24;
+  }
+  listen.anfang = anfang;
+  return [ganzzahlig(rt, BR, Math.ceil(reihen / BR), THREE.RGIntegerFormat, 'RG32UI'), ganzzahlig(tt, BR, Math.ceil(teile / BR), THREE.RGBAIntegerFormat, 'RGBA32UI')];
+}
+
+/** Die Tabelle: je Fläche 6 Bildpunkte mit Lage, Maßen, Farben und dem Verweis auf die Liste */
+function packeTabelle(meta, tab, anzahl, f) {
+  const Z = FELDER * 4, bild = new Uint16Array(JE_ZEILE * Z * Math.ceil(anzahl / JE_ZEILE)), wand = new Int32Array(anzahl).fill(-1), erste = new Uint32Array(f.typ.length);
+  for (let k = 0; k < 20; k++) { let summe = 0; for (let i = 0, q = k * anzahl; i < anzahl; i++, q++) { summe = k < 3 ? (summe + tab[q]) & 65535 : tab[q]; bild[i * Z + k] = summe; } }
+  let w = 0, s = 0, r = 0;
+  for (let i = 0; i < anzahl; i++) {
+    const o = i * Z; if ((bild[o + 9] & 255) >= SAUM) continue;
+    s = (s + f.stil[w]) & 65535; const d = s * 3, st = f.stoff[s], eg = f.egan[s]; wand[i] = w; erste[w] = r;
+    bild[o + 9] = f.typ[w] | f.merk[w] << 8; bild[o + 10] = st | f.sockel[w] << 8; bild[o + 11] = f.saat[s] | f.gb[s] << 8;
+    bild[o + 12] = f.wand[d] | f.wand[d + 1] << 8; bild[o + 13] = f.wand[d + 2] | f.anteil[w] << 8; bild[o + 14] = f.sockelfarbe[d] | f.sockelfarbe[d + 1] << 8; bild[o + 15] = f.sockelfarbe[d + 2] | f.egh[w] << 8;
+    bild[o + 16] = f.ring[d] | f.ring[d + 1] << 8; bild[o + 17] = f.ring[d + 2] | f.laeden[d] << 8; bild[o + 18] = f.laeden[d + 1] | f.laeden[d + 2] << 8; bild[o + 19] = eg ? (f.eg[d] >> 3) << 11 | (f.eg[d + 1] >> 2) << 5 | f.eg[d + 2] >> 3 | 1 : 0;
+    bild[o + 20] = r & 65535; bild[o + 21] = r >>> 16; bild[o + 22] = f.rn[w]; bild[o + 23] = f.egst[s] << 8; r += f.rn[w]; w++;
+  }
+  Object.assign(listen, { bild, wand, erste, felder: Z, f });
+  return ganzzahlig(bild, JE_ZEILE * FELDER, Math.ceil(anzahl / JE_ZEILE), THREE.RGBAIntegerFormat, 'RGBA16UI', THREE.UnsignedShortType);
+}
+
+export function baueHaeuser(daten, fassaden, stoffe) {
   const { meta, x, y, z, zahl, dreiecke, idx, tab } = daten;
   const M = meta.mass, anzahl = zahl.length;
-
-  // Fassaden-Tabelle: liegt spaltenweise in der Datei, die Grafikkarte will sie zeilenweise
-  const hoch = Math.ceil(anzahl / JE_ZEILE), bild = new Uint16Array(JE_ZEILE * FELDER * 4 * hoch);
-  for (let k = 0; k < meta.spalten; k++) {
-    let summe = 0;
-    for (let i = 0, q = k * anzahl; i < anzahl; i++, q++) {
-      if (k < 3) summe = (summe + tab[q]) & 65535; else summe = tab[q];
-      bild[i * FELDER * 4 + k] = summe;
-    }
-  }
-  const t = new THREE.DataTexture(bild, JE_ZEILE * FELDER, hoch, THREE.RGBAIntegerFormat, THREE.UnsignedShortType);
-  t.internalFormat = 'RGBA16UI';
-  t.minFilter = t.magFilter = THREE.NearestFilter;
-  t.needsUpdate = true;
-
-  const mat = material(VERTEX, FRAGMENT, { uniforms: { uTab: { value: t }, uDach: { value: DACH.map((n) => {
-    const b = n[0] === '*', i = stoffe.lagen.indexOf(b ? n.slice(1) : n), l = stoffe.schichten[i]; return new THREE.Vector4(b ? -i - 1 : i - 32, l[0], l[1], l[2]);
-  }) } } });
+  const lage = (n) => { const b = n[0] === '*', i = stoffe.lagen.indexOf(b ? n.slice(1) : n), l = stoffe.schichten[i]; return new THREE.Vector4(b ? -i - 1 : i - 32, l[0], l[1], l[2]); };
+  const linear = (h) => new THREE.Vector3(...[0, 2, 4].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2));
+  const [uReihe, uTeil] = packeListen(fassaden), uTab = packeTabelle(meta, tab, anzahl, fassaden); listen.meta = meta; listen.schilder = fassaden.meta.schilder || [];
+  const mat = material(VERTEX, FRAGMENT, { uniforms: { uTab: { value: uTab }, uReihe: { value: uReihe }, uTeil: { value: uTeil }, uDach: { value: DACH.map(lage) }, uWand: { value: WAND.map(lage) }, uPal: { value: PALETTE.map(linear) } }, side: THREE.DoubleSide });
   const gruppe = new THREE.Group();
   let p = 0, f = 0, q = 0, ax = 0, ay = 0, az = 0;
   for (const b of meta.bloecke) {
     const pos = new Int16Array(b.punkte * 4), nr = new Uint32Array(b.punkte);
     const index = b.punkte > 65535 ? new Uint32Array(b.indizes) : new Uint16Array(b.indizes);
-    let v = 0, i = 0;
+    let v = 0, i = 0; b.von = f;
     for (let k = 0; k < b.flaechen; k++, f++) {
       const start = v;
       for (let e = 0; e < zahl[f]; e++, v++, p++) {
@@ -274,13 +405,15 @@ export function baueHaeuser(daten, stoffe) {
     g.setIndex(new THREE.BufferAttribute(index, 1));
     const r = meta.block / 2 + 60, h = (b.zmax - b.zmin) / 2;
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, (b.zmin + b.zmax) / 2 * M, 0), Math.hypot(r, r, h) * M);
-    const netz = new THREE.Mesh(g, mat);
-    netz.position.set(b.x, meta.z0 - HOEHE0, -b.y);
-    netz.scale.setScalar(1 / M);
-    netz.updateMatrixWorld(); netz.matrixAutoUpdate = false;
+    const setze = (g, ebene) => { const n = new THREE.Mesh(g, mat); n.position.set(b.x, meta.z0 - HOEHE0, -b.y); n.scale.setScalar(1 / M); n.updateMatrixWorld(); n.matrixAutoUpdate = false; n.layers.set(ebene); gruppe.add(n); return n; };
+    // Ferne: der ganze Block auf einmal. Nähe (und Schatten): vier Viertel, damit nur wenig gezeichnet werden muss
+    let ab = 0; b.teile.forEach((n, i) => {
+      if (n) { const v = new THREE.BufferGeometry(); v.attributes = g.attributes; v.setIndex(g.index); v.setDrawRange(ab, n); const q = meta.block / 4, s = q + 45; v.boundingSphere = new THREE.Sphere(new THREE.Vector3((i & 1 ? q : -q) * M, (b.zmin + b.zmax) / 2 * M, (i & 2 ? -q : q) * M), Math.hypot(s, s, h) * M); setze(v, 2).userData.saum = i > 3; }
+      ab += n;
+    });
+    const netz = setze(g, 1); netz.userData.fern = true;
     // Dachrinnen stehen am Ende der Liste. Ab 900 m sind sie kleiner als ein Bildpunkt und werden übersprungen.
     netz.onBeforeRender = (r, s, kamera) => g.setDrawRange(0, Math.hypot(kamera.position.x - b.x, kamera.position.z + b.y) > 900 + meta.block * .7 ? b.haupt : b.indizes);
-    gruppe.add(netz);
   }
   return gruppe;
 }

@@ -11,7 +11,7 @@ from scipy import ndimage as nd
 from gebiet import *
 from material import B, M, NAMEN, SCHICHT
 from packen import schreibe
-import mauern
+import mauern, markierung
 
 BLOCK, KACHEL = 400, 100
 EIGEN, NATUR, FEST, STRASSE = 0, 1, 2, 3                              # woher die Farbe kommt
@@ -123,6 +123,18 @@ zick = lambda a: ((np.asarray(a, np.int32) << 1) ^ (np.asarray(a, np.int32) >> 3
 ebenen = lambda a: np.concatenate([(a & 255).astype(np.uint8), (a >> 8).astype(np.uint8)])
 
 
+def bemale(b, X0, Y0):
+    """Straßenmarkierungen ins Fernbild: genau so viel Weiß je Bildpunkt, wie Farbe darin liegt"""
+    if MARK is None: return b
+    N = 4096; m = N / BLOCK; L = MARK["linien"]; x0, y1 = X0 - MITTE[0], Y0 - MITTE[1] + BLOCK; da = (np.maximum(L[:, 0], L[:, 2]) > x0 - 3) & (np.minimum(L[:, 0], L[:, 2]) < x0 + BLOCK + 3) & (np.maximum(L[:, 1], L[:, 3]) > y1 - BLOCK - 3) & (np.minimum(L[:, 1], L[:, 3]) < y1 + 3) & (L[:, 7] < .5); M = np.zeros((N, N), np.uint8); P = []
+    for ax, ay, bx, by, w, mu, ph, _ in L[da]:
+        a = np.array([ax, ay]); r = np.array([bx, by]) - a; l = np.hypot(*r); r /= max(l, 1e-6); q = np.array([-r[1], r[0]]) * w / 2; strich, luecke = markierung.MUSTER[int(mu)]; t = strich + luecke
+        for k in ([(0, l)] if not mu else [(max(0, i * t - ph), min(l, i * t - ph + strich)) for i in range(int(ph // t), int((ph + l) // t) + 1)]):
+            if k[1] > k[0]: P.append(np.array([a + r * k[0] + q, a + r * k[1] + q, a + r * k[1] - q, a + r * k[0] - q]))
+    for p in P: cv2.fillConvexPoly(M, np.round(np.c_[p[:, 0] - x0, y1 - p[:, 1]] * m * 16 - 8).astype(np.int32), 255, cv2.LINE_AA, 4)
+    k = cv2.resize(M, (1024, 1024), interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255 * .8; return b * (1 - k) + 196 * k
+
+
 def packe(a):
     i, j = a; X0, Y0 = LINKS + i * BLOCK, UNTEN + j * BLOCK; r = lade(a); mat, modus, farbe = FARBEN[0][a]; felder = {}
     # Höhen: 2-m-Raster mit einem Punkt Überstand, geglättet; in cm, als Unterschied zu den Nachbarn gespeichert
@@ -157,14 +169,14 @@ def packe(a):
     for k, g in enumerate(r["form"]): male(b, g, X0, Y0 + BLOCK, m, [int(v) for v in farbe[k]]); male(maske, g, X0, Y0 + BLOCK, m, int(modus[k]))
     for v in (NATUR, FEST, STRASSE):
         w = maske == v; F = FARBEN[1][v - 1]; xs, ys = (np.arange(2048) + .5) / m + X0 - LINKS, OBEN - Y0 - BLOCK + (np.arange(2048) + .5) / m; X, Y = np.meshgrid((xs / 4 - .5).astype(np.float32), (ys / 4 - .5).astype(np.float32)); t = cv2.remap(F, X, Y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); b[w] = t[w]
-    b = cv2.resize(b, (1024, 1024), interpolation=cv2.INTER_AREA); z = np.random.default_rng(i * 99 + j); n = 1 + cv2.resize(z.normal(0, .03, (256, 256)).astype(np.float32), (1024, 1024), interpolation=cv2.INTER_CUBIC) + z.normal(0, .012, (1024, 1024))
+    b = bemale(cv2.resize(b, (1024, 1024), interpolation=cv2.INTER_AREA), X0, Y0).astype(np.uint8); z = np.random.default_rng(i * 99 + j); n = 1 + cv2.resize(z.normal(0, .03, (256, 256)).astype(np.float32), (1024, 1024), interpolation=cv2.INTER_CUBIC) + z.normal(0, .012, (1024, 1024))
     Image.fromarray(np.clip(b * n[..., None], 0, 255).astype(np.uint8)).save(WEB / "boden" / f"f_{i}_{j}.webp", quality=72, method=5)
     return a, len(ringe), len(xy), (WEB / "boden" / f"b_{i}_{j}.bin").stat().st_size, (WEB / "boden" / f"f_{i}_{j}.webp").stat().st_size, cv2.resize(b, (200, 200), interpolation=cv2.INTER_AREA)
 
 
 if __name__ == "__main__":
     if "packen" not in sys.argv: farben()
-    FARBEN = pickle.load(open(ZWISCHEN / "boden_farben.pkl", "rb")); GEL = np.load(ZWISCHEN / "gelaende.npy").astype(np.float32); RAMPEN = pickle.load(open(ZWISCHEN / "flaechen_rampen.pkl", "rb")); MAUERN = mauern.lade(); (WEB / "boden").mkdir(exist_ok=True); t0 = time.time(); gesamt = np.zeros((HOCH // 2, BREIT // 2, 3), np.uint8)
+    FARBEN = pickle.load(open(ZWISCHEN / "boden_farben.pkl", "rb")); GEL = np.load(ZWISCHEN / "gelaende.npy").astype(np.float32); RAMPEN = pickle.load(open(ZWISCHEN / "flaechen_rampen.pkl", "rb")); MAUERN = mauern.lade(); MARK = pickle.load(open(ZWISCHEN / "markierung.pkl", "rb")) if (ZWISCHEN / "markierung.pkl").exists() else None; (WEB / "boden").mkdir(exist_ok=True); t0 = time.time(); gesamt = np.zeros((HOCH // 2, BREIT // 2, 3), np.uint8)
     with get_context("fork").Pool(4) as p: e = list(p.imap_unordered(packe, bloecke, 2))
     for a, _, _, _, _, b in e: y, x = (HOCH - (a[1] + 1) * BLOCK) // 2, a[0] * BLOCK // 2; gesamt[y:y + 200, x:x + 200] = b
     Image.fromarray(gesamt).save(WEB / "bodenkarte.webp", quality=80, method=6); Image.fromarray(cv2.resize(gesamt, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)).save(WEB / "bodenkarte_klein.webp", quality=78, method=6)

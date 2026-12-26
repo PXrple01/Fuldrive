@@ -328,8 +328,8 @@ vec4 schrift(float zeile, vec2 q){ vec4 c = texture(tSchrift, vec2(clamp(q.x, .0
 vec3 schild(vec2 q){ vec3 c = texture(tSchild, vec2(q.x, (floor(vInfo.y) + 1. - q.y) / 8.)).rgb; return c * c; }
 
 // Was spiegelt sich im Lack? Oben Himmel, am Horizont Häuser und Bäume, unten Straße
-vec3 umgebung(vec3 r, float sonnig){
-  vec3 himmel = himmelsfarbe(vec3(r.x, max(r.y, .02), r.z)), rand = vec3(.115, .125, .105) * (.7 + .5 * sonnig), boden = vec3(.105, .105, .105) * (.5 + .9 * sonnig);
+vec3 umgebung(vec3 r, float sonne){
+  vec3 himmel = himmelsfarbe(vec3(r.x, max(r.y, .02), r.z)), rand = vec3(.115, .125, .105) * (.7 + .5 * sonne), boden = vec3(.105, .105, .105) * (.5 + .9 * sonne);
   float h = r.y + (texture(tRauschen, vec2(atan(r.z, r.x) * .8, .37)).a - .5) * .22;
   return mix(boden, mix(rand, himmel, smoothstep(.10, .24, h)), smoothstep(-.05, .03, r.y));
 }
@@ -469,16 +469,16 @@ void main(){
     k = mix(k, vec3(.010, .009, .008) * (1. + r.y), vZu.x * smoothstep(.15, .6, vZu.x + (r.z - .5) * .6)); glanz *= 1. - vZu.x; leucht *= 1. - vZu.x; glas *= 1. - vZu.x * .9;
   }
   vec2 m = vec2(vWelt.x, -vWelt.z), lk = lichtkarte(m);
-  float ueber = vWelt.y - vInfo.z, sonnig = smoothstep(-.6, .6, ueber - lk.x), offen = mix(.55, 1., lk.y);
-  float nv = max(dot(n, v), 0.), s = max(dot(n, uSonne), 0.) * sonnig;
-  vec3 r = reflect(-v, n), um = umgebung(r, sonnig) * offen;
+  float ueber = vWelt.y - vInfo.z, sonne = sonnig(vWelt, uSonne, smoothstep(-.6, .6, ueber - lk.x)), offen = mix(.55, 1., lk.y);
+  float nv = max(dot(n, v), 0.), s = max(dot(n, uSonne), 0.) * sonne;
+  vec3 r = reflect(-v, n), um = umgebung(r, sonne) * offen;
   float unten = smoothstep(-.05, .55, ueber);                                  // dicht über der Straße kommt weniger Licht an
   vec3 licht = SONNENLICHT * s * .86 + (HIMMELSLICHT * (.55 + .45 * n.y) * 1.15 + vec3(.15, .14, .12) * (.5 - .4 * n.y)) * offen * mix(.35, 1., unten);
   float F = .045 + .955 * pow(1. - nv, 5.);
-  vec3 blech = k * licht + um * F * glanz + SONNENLICHT * glanz * sonnig * (pow(max(dot(r, uSonne), 0.), 900.) * 5. + pow(max(dot(r, uSonne), 0.), 60.) * .10);
+  vec3 blech = k * licht + um * F * glanz + SONNENLICHT * glanz * sonne * (pow(max(dot(r, uSonne), 0.), 900.) * 5. + pow(max(dot(r, uSonne), 0.), 60.) * .10);
   blech = mix(blech, k * licht * .35 + um * .75, chrom);
   float Fg = .07 + .93 * pow(1. - nv, 4.);
-  vec3 scheibe = vec3(.012, .016, .017) * (1. + 2. * s) + um * Fg * 1.1 + SONNENLICHT * sonnig * pow(max(dot(r, uSonne), 0.), 1500.) * 6.;
+  vec3 scheibe = vec3(.012, .016, .017) * (1. + 2. * s) + um * Fg * 1.1 + SONNENLICHT * sonne * pow(max(dot(r, uSonne), 0.), 1500.) * 6.;
   bild = ausgabe(dunst(mix(blech, scheibe, glas) + leucht, vWelt));
 }`;
 
@@ -493,7 +493,7 @@ void main(){
   vec3 k = mix(vec3(.013), mix(vec3(.008), vec3(.42, .43, .45), clamp(max(spei * streifen(r, fr, .1, .63), ring), 0., 1.)), felge);
   k *= 1. + (1. - felge) * step(.93, r) * .8 * reihe(w * 9., max(fwidth(w * 9.), .001), 0., .3);
   vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z));
-  float ueber = vWelt.y - vInfo.z, sonnig = smoothstep(-.6, .6, ueber - lk.x), s = max(dot(n, uSonne), 0.) * sonnig;
+  float ueber = vWelt.y - vInfo.z, sonne = sonnig(vWelt, uSonne, smoothstep(-.6, .6, ueber - lk.x)), s = max(dot(n, uSonne), 0.) * sonne;
   vec3 c = k * (SONNENLICHT * s + (HIMMELSLICHT * (.6 + .4 * n.y) + .12) * mix(.55, 1., lk.y) * (.45 + .55 * smoothstep(0., .5, ueber)));
   c += felge * max(spei, ring) * himmelsfarbe(reflect(-v, n)) * .12;
   bild = ausgabe(dunst(c, vWelt));

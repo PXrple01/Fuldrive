@@ -11,7 +11,7 @@ vec4 gehoben(vec3 w){                             // Tiefe etwas zur Kamera zieh
 const DUNKEL = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, depthWrite: false };
 const ENDE = /* glsl */`
 void dunkel(float sonne, float himmel, vec3 welt){
-  float frei = 1. - smoothstep(.05, .45, lichtkarte(vec2(welt.x, -welt.z)).x);               // liegt der Boden hier schon im Schatten?
+  float frei = sonnig(welt, vec3(0., 1., 0.), 1. - smoothstep(.05, .45, lichtkarte(vec2(welt.x, -welt.z)).x));               // liegt der Boden hier schon im Schatten?
   float f = mix(1., .36, sonne * frei) * himmel;
   float d = distance(cameraPosition, welt); f = mix(f, 1., smoothstep(250., 600., d));
   bild = vec4(vec3(sqrt(f)), 1.);

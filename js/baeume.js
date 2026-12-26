@@ -1,7 +1,8 @@
 // Rund 77.000 Bäume, alle dort, wo in Fulda wirklich einer steht. Weit weg ist jeder Baum ein gerechnetes "Kronenbild", nah dran besteht er aus vielen
 // kleinen Blattbüscheln. Der Übergang ist weich gekörnt, darum sieht man kein Umspringen.
 import * as THREE from '../bibliothek/three.module.min.js';
-import { material, HOEHE0 } from './gemeinsam.js';
+import { material, werte, HOEHE0 } from './gemeinsam.js';
+import { tiefenstoff } from './sonne.js';
 
 const WEICH = 24, MAX_NAH = 520;
 export const grenze = { value: 85 };               // bis zu dieser Entfernung (m) haben Bäume einzelne Blattbüschel
@@ -64,7 +65,7 @@ void main(){
     a = clamp((.98 - rand) / max(fwidth(rand), .015) + .5, 0., 1.);
     if (a < .02) discard;
     vec3 n = normalize(vRechts * p.x + vHoch * p.y + vVorn * sqrt(max(.04, 1. - min(r * r, 1.))) + (n2 - .5) * vec3(1.4, 1.8, 1.4));
-    float s = pow(clamp(dot(n, uSonne) * .66 + .34, 0., 1.), 1.3);
+    float s = pow(clamp(dot(n, uSonne) * .66 + .34, 0., 1.), 1.3) * sonnig(vWelt + uSonne * 6., uSonne, 1.);
     float tief = .62 + .38 * clamp(n.y * .6 + .55, 0., 1.);
     k = vFarbe * (vec3(1.52, 1.44, 1.06) * s + vec3(.27, .33, .38) * tief) * (.55 + .90 * n3) * (.75 + .5 * n1) * (1. - .30 * smoothstep(.55, 1.05, r));
   }
@@ -120,7 +121,7 @@ void main(){
   float ballen = texture(tRauschen, vWelt.xz * .06 + vWelt.y * vec2(.043, .037) + vArt.x).a, fleck = texture(tRauschen, vWelt.xy * .11 + vWelt.zx * .07).g;
   vec3 n = normalize(vOrt / max(tief, .05) + vN * .32 + (vec3(b.r, ballen, fleck) - .45) * vec3(.9, .7, .9)), v = normalize(cameraPosition - vWelt);
   float offen = clamp(smoothstep(.15, 1.02, tief) * .85 + (ballen - .5) * .9 + .12, .10, 1.) * (.60 + .40 * smoothstep(-.95, .45, vOrt.y));
-  float s = pow(clamp(dot(n, uSonne) * .66 + .34, 0., 1.), 1.35);
+  float s = pow(clamp(dot(n, uSonne) * .66 + .34, 0., 1.), 1.35) * sonnig(vWelt + uSonne * 5., uSonne, 1.);
   float durch = pow(max(dot(-v, uSonne), 0.), 3.) * .7 * clamp(dot(n, uSonne) + .6, 0., 1.);     // Sonne scheint durch die Blätter
   vec3 k = vFarbe * .91 * (.18 + 1.25 * b.r * b.r + .25 * b.r) * (vec3(1.95, 1.82, 1.30) * (s * offen + durch * offen) + vec3(.30, .38, .44) * (.25 + .75 * offen));
   bild = ausgabe(dunst(k, vWelt));
@@ -144,10 +145,39 @@ in vec3 vWelt, vN; in vec2 vP; flat in float vDa;
 float koernung(){ return zufall(floor(gl_FragCoord.xy) + 17.3); }
 void main(){
   if (vDa < 1. && 1. - koernung() > vDa) discard;
-  float r = texture(tRauschen, vP * vec2(1., .35)).g, s = max(dot(normalize(vN), uSonne), 0.);
+  float r = texture(tRauschen, vP * vec2(1., .35)).g, s = max(dot(normalize(vN), uSonne), 0.) * sonnig(vWelt, uSonne, .4);
   vec3 k = vec3(.122, .102, .082) * (.45 + 1.1 * r) * (.42 + .75 * s);
   bild = ausgabe(dunst(k, vWelt));
 }`;
+
+// ---------- Schattenwurf: dieselben Bäume, von der Sonne aus gesehen ----------
+const SCHATTEN_NAH = /* glsl */`
+in vec4 aKarte; in vec4 aSeite; in vec4 iOrt; in vec3 iMass;
+uniform vec3 uSonne; out vec2 vP;
+${KRONE}
+void main(){
+  float h = iMass.x, r = iMass.y, unten, ry; krone(h, r, iMass.z, unten, ry);
+  vec3 d = aKarte.xyz; float dreh = iOrt.w * 40.; d.xz = mat2(cos(dreh), sin(dreh), -sin(dreh), cos(dreh)) * d.xz;
+  if (iMass.z > .5) d.xz *= clamp(.62 - d.y * .55, .08, 1.2);
+  vec3 o = iOrt.xyz + vec3(0., unten + ry, 0.) + d * vec3(r, ry, r) * .90, rechts = normalize(cross(vec3(0., 1., 0.), uSonne)), hoch = cross(uSonne, rechts);
+  float g = aKarte.w * (iMass.z > .5 ? r * .8 : min(r, ry) * .55 + max(r, ry) * .45), t = aSeite.w + iOrt.w * 9.; vec2 q = mat2(cos(t), sin(t), -sin(t), cos(t)) * position.xy;
+  vP = position.xy * .5 + .5; gl_Position = projectionMatrix * viewMatrix * vec4(o + (rechts * q.x + hoch * q.y) * g, 1.);
+}`;
+const SCHATTEN_STAMM = /* glsl */`
+in vec4 iOrt; in vec3 iMass;
+${KRONE}
+void main(){ float unten, ry; krone(iMass.x, iMass.y, iMass.z, unten, ry); float dick = (.05 + iMass.x * .013) * (1. - .45 * position.y); gl_Position = projectionMatrix * viewMatrix * vec4(iOrt.xyz + vec3(position.x * dick, position.y * (unten + ry * 1.1) - .25, position.z * dick), 1.); }`;
+const SCHATTEN_FERN = /* glsl */`
+in vec4 iOrt; in vec3 iMass; uniform vec3 uSonne; out vec2 vP; flat out vec2 vArt;
+${KRONE}
+void main(){
+  float h = iMass.x, r = iMass.y, unten, ry; krone(h, r, iMass.z, unten, ry);
+  vec3 c = iOrt.xyz + vec3(0., unten + ry, 0.), rechts = normalize(cross(vec3(0., 1., 0.), uSonne)), hoch = cross(uSonne, rechts); float hp = sqrt(pow(ry * length(uSonne.xz), 2.) + pow(r * uSonne.y, 2.));
+  vP = position.xy * 1.2; vArt = vec2(iOrt.w, iMass.z); vec3 w = position.z < .5 ? c + rechts * position.x * r * 1.2 + hoch * position.y * hp * 1.2 : c; gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.);
+}`;
+const LOCH_NAH = 'precision highp float; in vec2 vP; uniform sampler2D tBlatt; out vec4 c; void main(){ if (texture(tBlatt, vP).a < .42) discard; c = vec4(1.); }';
+const LOCH_FERN = `precision highp float; in vec2 vP; flat in vec2 vArt; uniform sampler2D tRauschen; out vec4 c;
+void main(){ vec2 p = vP; if (vArt.y > .5) p.x /= clamp(.98 - p.y * .62, .2, 1.6); float r = length(p) + (texture(tRauschen, vP * .17 + vArt.x).a - .5) * .8 + (texture(tRauschen, vP * .4 + vArt.x * 1.7).g - .5) * .7; if (r > .95) discard; c = vec4(1.); }`;
 
 function blattBild() {                            // Ein Büschel Blätter, beim Start gemalt
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
@@ -196,7 +226,7 @@ export class Baeume {
       let tief = 1e9, hoch = -1e9;
       for (let i = start; i < start + zahl; i++) { tief = Math.min(tief, this.ort[i * 4 + 1]); hoch = Math.max(hoch, this.ort[i * 4 + 1] + this.mass[i * 3]); }
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(mx, (tief + hoch) / 2, -my), Math.hypot(block * .71 + 8, (hoch - tief) / 2));
-      if (zahl) this.gruppe.add(new THREE.Mesh(g, mat));
+      if (zahl) { const netz = new THREE.Mesh(g, mat); this.gruppe.add(netz); (this.ferne ||= []).push(netz); }
       start += zahl;
     });
 
@@ -228,12 +258,13 @@ export class Baeume {
     const farbe = new THREE.InstancedBufferAttribute(new Uint8Array(MAX_NAH * 3), 3, true);
     for (const a of [ort, mass, farbe]) a.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('iOrt', ort); g.setAttribute('iMass', mass); g.setAttribute('iFarbe', farbe);
-    const blaetter = new THREE.Mesh(g, material(VERTEX_NAH, FRAGMENT_NAH, { uniforms: { NAH: grenze, tBlatt: { value: blattBild() } }, alphaToCoverage: true, side: THREE.DoubleSide }));
+    const blaetter = new THREE.Mesh(g, material(VERTEX_NAH, FRAGMENT_NAH, { uniforms: { NAH: grenze, tBlatt: { value: this.blatt = blattBild() } }, alphaToCoverage: true, side: THREE.DoubleSide }));
     const rohr = new THREE.CylinderGeometry(1, 1, 1, 7, 3, true).translate(0, .5, 0);
     const s = this.stamm = new THREE.InstancedBufferGeometry();
     s.setAttribute('position', rohr.attributes.position); s.setIndex(rohr.index);
     s.setAttribute('iOrt', ort); s.setAttribute('iMass', mass);
     const staemme = new THREE.Mesh(s, material(VERTEX_STAMM, FRAGMENT_STAMM, { uniforms: { NAH: grenze } }));
+    this.nahe = [blaetter, staemme];
     for (const m of [blaetter, staemme]) { m.frustumCulled = false; m.layers.set(2); this.gruppe.add(m); }
     this.puffer = { ort, mass, farbe };
     this.letzte = new THREE.Vector3(1e9, 0, 0);
@@ -244,6 +275,12 @@ export class Baeume {
       const k = Math.floor(this.ort[i * 4] / 25) * 4096 + Math.floor(this.ort[i * 4 + 2] / 25);
       let l = this.zellen.get(k); if (!l) this.zellen.set(k, l = []); l.push(i);
     }
+  }
+
+  /** Bäume beim Schattenwurf anmelden (siehe sonne.js) */
+  wirfSchatten(s) {
+    const u = { NAH: grenze, uSonne: werte.uSonne }; s.dazu(this.nahe[0], tiefenstoff(SCHATTEN_NAH, LOCH_NAH, { uniforms: { ...u, tBlatt: { value: this.blatt } } }), [1]); s.dazu(this.nahe[1], tiefenstoff(SCHATTEN_STAMM, undefined, { uniforms: u }), [1]);
+    const fern = tiefenstoff(SCHATTEN_FERN, LOCH_FERN, { uniforms: { ...u, tRauschen: werte.tRauschen } }); for (const n of this.ferne) s.dazu(n, fern, [2]);
   }
 
   inDerNaehe(x, z, umkreis, tu) {
