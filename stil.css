@@ -1,0 +1,109 @@
+/* Aussehen der Seite: Anzeigen wie deutsche Straßenschilder */
+@font-face { font-family: DINish; font-weight: 400; src: url(schrift/dinish-latin-400-normal.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: DINish; font-weight: 700; src: url(schrift/dinish-latin-700-normal.woff2) format('woff2'); font-display: swap; }
+:root { color-scheme: light; --schrift: DINish, "DIN Alternate", Bahnschrift, "Roboto Condensed", sans-serif; --gelb: #ffce00; --blau: #0c4da2; --blau2: #083a7c; --rot: #c4161c; --tinte: #1b1a17; --papier: #fbf8f0; --rand: max(16px, env(safe-area-inset-left, 0px)); --rechts: max(16px, env(safe-area-inset-right, 0px)); --oben: max(16px, env(safe-area-inset-top, 0px)); --unten: max(18px, env(safe-area-inset-bottom, 0px)); }
+* { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; background: #8fb9d6; color: var(--tinte); font: 400 16px/1.45 var(--schrift); user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+[hidden] { display: none !important; }
+#bild { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+button { font: 700 16px/1.15 var(--schrift); min-height: 44px; padding: 10px 18px; border: 2px solid var(--tinte); border-radius: 8px; background: #fff; color: var(--tinte); cursor: pointer; touch-action: manipulation; }
+button:hover { background: #f1ede2; }
+button.blau { background: var(--blau); border-color: #fff; color: #fff; box-shadow: 0 0 0 2px var(--blau); }
+button.blau:hover { background: var(--blau2); }
+:focus-visible { outline: 3px solid var(--gelb); outline-offset: 3px; }
+kbd { display: inline-block; min-width: 28px; padding: 2px 7px; margin-right: 4px; border: 1.5px solid currentColor; border-radius: 5px; font: 700 14px/1.4 var(--schrift); text-align: center; }
+
+/* ---------- Startbild ---------- */
+#titel { position: fixed; inset: 0; display: grid; grid-template-rows: 1fr auto; justify-items: start; align-items: end; padding: var(--oben) var(--rechts) calc(var(--unten) + 14px) max(5vw, var(--rand)); overflow: auto; }
+#gemaelde { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 1.2s; }
+body:not([data-zustand="laden"]) #gemaelde { opacity: 0; }
+.tafel { position: relative; width: min(330px, 78vw); }
+.ortsschild { position: relative; z-index: 1; margin: 0; padding: 22px 20px 16px; border-radius: 14px; background: linear-gradient(170deg, #ffd824, #f8c300); box-shadow: inset 0 0 0 5px var(--gelb), inset 0 0 0 9px var(--tinte), 0 10px 24px rgb(20 30 40 / .28); text-align: center; font-weight: 700; line-height: 1; }
+.ortsschild span { display: block; font-size: clamp(52px, 9vw, 76px); }
+.ortsschild small { display: block; margin-top: 10px; font-size: 21px; font-weight: 400; }
+.pfosten { height: 74px; margin: -4px 34px 0; background: linear-gradient(90deg, #8f979c, #cfd5d8 5px, #7b8388 11px, transparent 11px calc(100% - 11px), #8f979c calc(100% - 11px), #cfd5d8 calc(100% - 6px), #7b8388); }
+body:not([data-zustand="laden"]) .pfosten { display: none; }
+#lade { position: relative; width: 100%; margin-top: 34px; color: #fff; }
+.striche { display: flex; gap: 2.2%; height: 11px; }
+.striche i { flex: 1; background: #fff; opacity: .2; transition: opacity .3s; }
+.striche i.voll { opacity: 1; }
+#lade p { margin: 12px 0 0; font-size: 17px; }
+#menue { display: none; position: relative; width: min(430px, 100%); margin-top: 16px; padding: 20px; border-radius: 14px; background: var(--papier); box-shadow: 0 10px 30px rgb(20 30 40 / .3); }
+body:is([data-zustand="titel"], [data-zustand="pause"]) #menue { display: block; }
+body:is([data-zustand="titel"], [data-zustand="pause"]) #lade { display: none; }
+body:is([data-zustand="spiel"], [data-zustand="karte"]) #titel { display: none; }
+body[data-zustand="pause"] #titel { background: rgb(18 26 34 / .45); }
+#menue p { margin: 0 0 14px; font-size: 17px; }
+#starts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+#starts button { padding: 8px 13px; border-width: 1.5px; border-color: #b9b19f; font-weight: 400; }
+#starts button[aria-checked="true"] { background: var(--gelb); border-color: var(--tinte); font-weight: 700; }
+#los { width: 100%; min-height: 54px; font-size: 20px; }
+.neben { display: flex; gap: 10px; margin-top: 12px; }
+.neben button { flex: 1; border-width: 1.5px; }
+
+/* ---------- Anzeigen im Spiel ---------- */
+#anzeige { position: fixed; inset: 0; pointer-events: none; display: none; }
+body[data-zustand="spiel"] #anzeige { display: block; }
+#anzeige > * { position: absolute; }
+#anzeige button, #plan { pointer-events: auto; }
+#plan { left: var(--rand); bottom: var(--unten); width: 196px; height: 196px; cursor: pointer; }
+#plan .rund { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; background: #e4dfd0; box-shadow: 0 0 0 4px #fff, 0 0 0 5.5px rgb(27 26 23 / .55), 0 6px 18px rgb(0 0 0 / .35); }
+#plan canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+#plan .pfeil { position: absolute; left: calc(50% - 14px); top: calc(50% - 14px); width: 28px; height: 28px; fill: var(--rot); stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; }
+#plan .zielpunkt { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); width: 16px; height: 16px; border: 3px solid #fff; border-radius: 50%; background: var(--rot); box-shadow: 0 0 0 1.5px var(--tinte); }
+#plan .nord { position: absolute; left: calc(50% - 11px); top: calc(50% - 11px); width: 22px; height: 22px; border-radius: 50%; background: var(--tinte); color: #fff; font: 700 13px/22px var(--schrift); text-align: center; }
+#schilder { left: calc(var(--rand) + 216px); bottom: calc(var(--unten) + 6px); display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+#schilder .teil { padding: 5px 12px 4px; border-radius: 6px; background: var(--gelb); box-shadow: inset 0 0 0 2px var(--tinte), 0 3px 9px rgb(0 0 0 / .3); font-weight: 700; font-size: 16px; }
+#schilder .strasse { padding: 8px 15px 7px; border-radius: 6px; background: var(--blau); box-shadow: inset 0 0 0 2px var(--blau), inset 0 0 0 3.5px #fff, 0 3px 10px rgb(0 0 0 / .35); color: #fff; font-weight: 700; font-size: 20px; line-height: 1.1; }
+#tempo { right: var(--rechts); bottom: var(--unten); width: 116px; height: 116px; display: none; place-content: center; border: 13px solid var(--rot); border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff, 0 5px 16px rgb(0 0 0 / .35); text-align: center; line-height: 1; }
+body[data-auto] #tempo { display: grid; }
+#tempo b { font-size: 42px; font-variant-numeric: tabular-nums; }
+#tempo small { font-size: 14px; }
+#hinweis { left: 50%; bottom: calc(var(--unten) + 34px); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: var(--papier); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font-size: 18px; }
+#meldung { left: 50%; top: calc(var(--oben) + 64px); transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px)); margin: 0; padding: 11px 18px; border-radius: 8px; background: var(--papier); box-shadow: 0 4px 16px rgb(0 0 0 / .3); font-size: 18px; text-align: center; opacity: 0; transition: opacity .25s; }
+#meldung.da { opacity: 1; }
+#knoepfe { right: var(--rechts); top: var(--oben); display: flex; gap: 8px; }
+#knoepfe button { width: 46px; height: 46px; padding: 10px; border: 0; border-radius: 10px; background: rgb(251 248 240 / .94); box-shadow: 0 2px 8px rgb(0 0 0 / .28); }
+#knoepfe svg { display: block; width: 26px; height: 26px; fill: none; stroke: var(--tinte); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#knoepfe .aus, body[data-stumm] #knoepfe .wellen { display: none; } body[data-stumm] #knoepfe .aus { display: inline; }
+
+/* Bedienung mit dem Finger */
+#stick, #griffe { display: none !important; }
+body[data-finger] #stick { display: block !important; left: 92px; top: calc(100% - 128px); width: 128px; height: 128px; margin: -64px 0 0 -64px; border: 2.5px solid rgb(255 255 255 / .75); border-radius: 50%; background: rgb(20 26 32 / .22); opacity: .7; }
+#stick.an { opacity: 1; }
+#stick i { position: absolute; left: 34px; top: 34px; width: 55px; height: 55px; border-radius: 50%; background: rgb(255 255 255 / .9); box-shadow: 0 2px 8px rgb(0 0 0 / .35); }
+body[data-finger] #griffe { display: flex !important; right: var(--rechts); bottom: calc(var(--unten) + 8px); width: 216px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 10px; }
+#griffe button { padding: 4px; border: 2.5px solid rgb(255 255 255 / .85); border-radius: 50%; background: rgb(20 26 32 / .42); color: #fff; font-size: 14px; touch-action: none; }
+#griffe .klein { width: 62px; height: 62px; font-size: 13px; hyphens: manual; } #griffe .gross { width: 88px; height: 88px; font-size: 16px; } #griffe .gas { background: rgb(12 77 162 / .72); }
+#griffe button.gedrueckt { background: var(--gelb); color: var(--tinte); }
+#griffe .auto { display: none; } body[data-auto] #griffe .auto { display: block; } body[data-auto] #griffe .fuss { display: none; }
+body[data-finger] #plan { top: var(--oben); bottom: auto; width: 116px; height: 116px; }
+body[data-finger] #schilder { left: calc(var(--rand) + 132px); top: calc(var(--oben) + 54px); bottom: auto; max-width: calc(100vw - 180px); }
+body[data-finger] #schilder .strasse { font-size: 16px; padding: 6px 11px 5px; } body[data-finger] #schilder .teil { font-size: 14px; padding: 3px 9px 2px; }
+body[data-finger] #tempo { left: var(--rand); right: auto; top: calc(var(--oben) + 132px); bottom: auto; width: 84px; height: 84px; border-width: 9px; } body[data-finger] #tempo b { font-size: 29px; } body[data-finger] #tempo small { font-size: 13px; }
+body[data-finger] #hinweis { bottom: auto; top: 58%; } body[data-finger] #hinweis kbd { display: none; }
+body[data-finger] #meldung { top: calc(var(--oben) + 150px); font-size: 16px; }
+
+/* ---------- Großer Stadtplan ---------- */
+#karte { position: fixed; inset: 0; background: #e4dfd0; }
+#karte canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#karte .kopf { position: absolute; left: var(--rand); right: var(--rechts); top: var(--oben); display: flex; gap: 12px; align-items: flex-start; pointer-events: none; }
+#karte .kopf > * { pointer-events: auto; } #karte .kopf > button { flex: none; margin-left: auto; }
+#karte .orte { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+#karte .orte button { flex: none; padding: 8px 13px; border-width: 1.5px; background: var(--gelb); }
+#karte .zoom { position: absolute; right: var(--rechts); bottom: calc(var(--unten) + 96px); display: grid; gap: 8px; } #karte .zoom button { width: 48px; height: 48px; padding: 0; font-size: 26px; border-width: 1.5px; }
+#karte .fuss { position: absolute; left: 50%; bottom: var(--unten); transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: center; width: max-content; max-width: calc(100vw - 32px); padding: 12px 16px; border-radius: 12px; background: var(--papier); box-shadow: 0 5px 18px rgb(0 0 0 / .28); }
+#karte .fuss p { margin: 0; font-size: 17px; } #zielknoepfe { display: flex; gap: 10px; }
+
+dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 0; border-radius: 14px; background: var(--papier); color: var(--tinte); box-shadow: 0 16px 50px rgb(0 0 0 / .45); overflow: auto; }
+dialog::backdrop { background: rgb(18 26 34 / .55); }
+dialog h2 { margin: 0 0 14px; font-size: 32px; line-height: 1.05; }
+dialog li { margin-bottom: 10px; } dialog ul { padding-left: 20px; } dialog a { color: var(--blau); overflow-wrap: anywhere; }
+.spalten { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 18px 28px; margin-bottom: 20px; }
+dl { margin: 0; } dt { margin-bottom: 6px; font-weight: 700; font-size: 19px; } dd { margin: 0 0 8px; }
+
+@media (max-width: 560px) { #titel { justify-items: center; padding-left: var(--rand); } .ortsschild span { font-size: 54px; } .ortsschild small { font-size: 18px; margin-top: 6px; } .ortsschild { padding: 18px 16px 13px; } .tafel { width: 250px; } #karte .fuss { width: calc(100vw - 32px); } }
+@media (max-width: 760px) { body:not([data-finger]) #plan { width: 140px; height: 140px; } body:not([data-finger]) #schilder { left: calc(var(--rand) + 156px); } #schilder .strasse { font-size: 17px; } #tempo { width: 98px; height: 98px; } #tempo b { font-size: 34px; } }
+@media (max-height: 520px) { #titel { grid-template-rows: auto; grid-template-columns: auto 1fr; gap: 20px; align-content: center; } #menue { margin-top: 0; } .ortsschild span { font-size: 46px; } .tafel { width: 220px; } #menue p { font-size: 16px; } #menue { padding: 14px 16px; } #los { min-height: 46px; } #lade { grid-column: 1 / -1; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

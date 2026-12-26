@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Fulda 3D</title>
+<meta name="claude:search" content="Browserspiel in einer 3D-Nachbildung der Stadt Fulda. Man läuft als Figur durch echte Straßen, steigt in geparkte Autos ein, fährt herum und setzt Ziele auf einem Stadtplan mit Navi. Helles Tageslicht, Häuser und Gelände aus amtlichen Daten, Anzeigen im Stil deutscher Straßenschilder. Auch: Open-World-Spiel, Stadt-Simulator, Fahrspiel, 3D-Karte.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="stil.css">
+</head>
+<body data-zustand="laden">
+
+<canvas id="bild" aria-label="3D-Ansicht der Stadt"></canvas>
+
+<!-- Anzeigen im Spiel -->
+<div id="anzeige">
+  <div id="plan" title="Stadtplan öffnen (M)">
+    <div class="rund"><canvas></canvas><canvas class="zeichen"></canvas></div>
+  </div>
+  <div id="schilder"><span class="teil" hidden></span><span class="strasse" hidden></span></div>
+  <div id="tempo" aria-label="Geschwindigkeit"><b>0</b><small>km/h</small></div>
+  <button id="hinweis" type="button" hidden><kbd>E</kbd><span>Einsteigen</span></button>
+  <p id="meldung" role="status"></p>
+  <nav id="knoepfe">
+    <button type="button" data-tu="karte" aria-label="Stadtplan"><svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.500zM9 4v13.500M15 6.500V20"/></svg></button>
+    <button type="button" data-tu="ton" aria-label="Ton an oder aus"><svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path class="wellen" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="aus" d="m15.500 9.500 5 5m0-5-5 5"/></svg></button>
+    <button type="button" data-tu="pause" aria-label="Menü"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </nav>
+  <div id="stick" aria-hidden="true"><i></i></div>
+  <div id="griffe">
+    <button type="button" data-taste="KeyH" class="auto klein">Hupe</button>
+    <button type="button" data-taste="Space" class="auto klein">Hand&shy;bremse</button>
+    <button type="button" data-taste="KeyE" class="auto klein">Aus&shy;steigen</button>
+    <button type="button" data-taste="KeyS" class="auto gross">Bremse</button>
+    <button type="button" data-taste="KeyW" class="auto gross gas">Gas</button>
+    <button type="button" data-taste="Space" class="fuss gross">Springen</button>
+  </div>
+</div>
+
+<!-- Großer Stadtplan -->
+<section id="karte" aria-label="Stadtplan" hidden>
+  <canvas></canvas>
+  <div class="kopf"><div class="orte" role="group" aria-label="Orte"></div><button type="button" class="blau" data-tu="weiter">Schließen</button></div>
+  <div class="zoom"><button type="button" data-zoom="0.7" aria-label="Näher heran">+</button><button type="button" data-zoom="1.43" aria-label="Weiter weg">&minus;</button></div>
+  <div class="fuss"><p id="zieltext">Tippe auf den Plan, um ein Ziel zu setzen.</p><div id="zielknoepfe" hidden><button type="button" class="blau" data-tu="hin">Hinspringen</button><button type="button" data-tu="zielweg">Ziel löschen</button></div></div>
+</section>
+
+<!-- Startbild -->
+<section id="titel">
+  <svg id="gemaelde" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="g1" x2="0" y2="1"><stop stop-color="#3f8fd2"/><stop offset="1" stop-color="#d5ebf4"/></linearGradient>
+      <linearGradient id="g2" x2="0" y2="1"><stop stop-color="#74838c"/><stop offset="1" stop-color="#55636c"/></linearGradient>
+      <linearGradient id="g3" x2="0" y2="1"><stop stop-color="#7fae5b"/><stop offset="1" stop-color="#5c8d42"/></linearGradient>
+    </defs>
+    <rect width="1200" height="760" fill="url(#g1)"/>
+    <path d="M0 420Q150 340 330 385T640 350 900 380 1200 335V760H0Z" fill="#a9c7d3"/>
+    <path d="M0 470Q210 395 420 440T820 410 1200 445V760H0Z" fill="#8bb09a"/>
+    <!-- Dom -->
+    <g id="dom">
+      <path d="M612 470V392H800V470Z" fill="#d9c8a7"/><path d="M700 392Q700 318 748 306 796 318 796 392Z" fill="url(#g2)"/><path d="M740 306V282H756V306Z" fill="#d9c8a7"/><path d="M737 282Q748 262 759 282Z" fill="#55636c"/><path d="M747 268V250H749V268Z" fill="#c9a54a"/>
+      <g id="turm"><path d="M556 540V330H612V540Z" fill="#e7d8ba"/><path d="M594 540V330H612V540Z" fill="#c3ae89"/><path d="M552 330H616V322H552Z" fill="#b59f7a"/><path d="M560 322V286H608V322Z" fill="#e7d8ba"/><path d="M594 322V286H608V322Z" fill="#c3ae89"/><path d="M554 286Q560 262 576 254 578 236 584 226 590 236 592 254 608 262 614 286Z" fill="url(#g2)"/><path d="M583 226V200H585V226ZM577 208H591V210H577Z" fill="#c9a54a"/><path d="M577 350h14v30h-14zM577 400h14v34h-14zM577 296h14v18h-14z" fill="#59636a"/></g>
+      <use href="#turm" x="150"/>
+      <path d="M612 540V384L659 356 706 384V540Z" fill="#efe2c6"/><path d="M604 388 659 352 714 388V380L659 344 604 380Z" fill="#b59f7a"/><circle cx="659" cy="404" r="13" fill="#59636a"/><path d="M646 540V482Q659 466 672 482V540Z" fill="#6b4a32"/><path d="M622 440h16v40h-16zM680 440h16v40h-16z" fill="#59636a"/>
+    </g>
+    <!-- Dächer der Altstadt -->
+    <path d="M330 540V486L366 456 402 486V540ZM410 540V498L440 474 470 498V540Z" fill="#f0e2c4"/><path d="M322 490 366 452 410 490ZM402 502 440 470 478 502Z" fill="#b9543d"/><path d="M478 540V494L512 468 546 494V540Z" fill="#dfa878"/><path d="M470 498 512 464 554 498Z" fill="#a2452f"/>
+    <path d="M826 540V490L862 462 898 490V540Z" fill="#e9c98d"/><path d="M818 494 862 458 906 494Z" fill="#a2452f"/><path d="M904 540V500L934 476 964 500V540ZM972 540V484L1012 452 1052 484V540Z" fill="#f0e2c4"/><path d="M896 504 934 472 972 504ZM964 488 1012 448 1060 488Z" fill="#b9543d"/>
+    <path d="M344 500h12v18h-12zM374 500h12v18h-12zM432 508h12v16h-12zM506 506h12v18h-12zM856 504h12v18h-12zM928 510h12v16h-12zM994 500h12v20h-12zM1018 500h12v20h-12z" fill="#4e5a63"/>
+    <path d="M0 540Q300 505 620 532T1200 520V760H0Z" fill="url(#g3)"/>
+    <g fill="#4f8038"><circle cx="1105" cy="500" r="44"/><circle cx="1150" cy="482" r="52"/><circle cx="286" cy="512" r="30"/></g><g fill="#6d9f4c"><circle cx="1120" cy="484" r="34"/><circle cx="1166" cy="462" r="36"/><circle cx="294" cy="502" r="20"/></g><path d="M1110 530h10v30h-10zM1150 520h12v44h-12zM283 536h7v18h-7z" fill="#5b4331"/>
+    <path d="M0 652H1200V760H0Z" fill="#474a4d"/><path d="M0 644H1200V655H0Z" fill="#b9b3a6"/>
+  </svg>
+  <div class="tafel">
+    <h1 class="ortsschild"><span>Fulda</span><small>Landkreis Fulda</small></h1>
+    <div class="pfosten" aria-hidden="true"></div>
+  </div>
+  <div id="lade" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Die Stadt wird geladen"><div class="striche"></div><p>Die Stadt wird geladen <span id="ladezahl"></span></p></div>
+  <div id="menue">
+    <p>Zu Fuß oder im Auto durch das echte Fulda, vom Dom bis zum Aschenberg.</p>
+    <button type="button" class="blau" data-tu="los" id="los">Losspielen</button>
+    <div class="neben"><button type="button" data-tu="steuerung">Steuerung</button><button type="button" data-tu="quellen">Quellen</button></div>
+  </div>
+</section>
+
+<dialog id="steuerung" aria-labelledby="s1">
+  <h2 id="s1">Steuerung</h2>
+  <div class="spalten">
+    <dl><dt>Zu Fuß</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen</dd><dd><kbd>Umschalt</kbd> rennen</dd><dd><kbd>Leertaste</kbd> springen</dd><dd><kbd>E</kbd> ins Auto einsteigen</dd></dl>
+    <dl><dt>Im Auto</dt><dd><kbd>W</kbd> Gas, <kbd>S</kbd> bremsen und rückwärts</dd><dd><kbd>A</kbd><kbd>D</kbd> lenken</dd><dd><kbd>Leertaste</kbd> Handbremse</dd><dd><kbd>H</kbd> hupen, <kbd>E</kbd> aussteigen</dd></dl>
+    <dl><dt>Immer</dt><dd>Maus bewegen: umsehen</dd><dd>Mausrad oder <kbd>C</kbd>: Abstand</dd><dd><kbd>M</kbd> Stadtplan mit Navi</dd><dd><kbd>R</kbd> zurück auf die Straße</dd></dl>
+    <dl><dt>Am Handy</dt><dd>Links schieben: laufen und lenken</dd><dd>Rechts wischen: umsehen</dd><dd>Knöpfe rechts: Gas, Bremse, Springen</dd></dl>
+  </div>
+  <form method="dialog"><button class="blau">Verstanden</button></form>
+</dialog>
+
+<dialog id="quellen" aria-labelledby="s2">
+  <h2 id="s2">Quellen</h2>
+  <ul>
+    <li><b>Häuser, Gelände, Luftbild, Straßen:</b> Hessische Verwaltung für Bodenmanagement und Geoinformation, <a href="https://gds.hessen.de" target="_blank" rel="noopener">gds.hessen.de</a>, Datenlizenz Deutschland Zero 2.0. Die Daten wurden für das Spiel umgerechnet.</li>
+    <li><b>Straßen, Wege, Ampeln, Haltestellen, Ortsnamen:</b> © OpenStreetMap-Mitwirkende, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">openstreetmap.org/copyright</a>, Lizenz ODbL. Das gilt auch für die daraus gebaute Datei verkehr.bin.</li>
+    <li><b>Berge in der Ferne:</b> Terrain Tiles von Mapzen und AWS (Höhendaten unter anderem von NASA SRTM und EU-DEM).</li>
+    <li><b>Spielfigur und Bewegungen:</b> Microsoft Rocketbox, MIT-Lizenz.</li>
+    <li><b>Technik:</b> three.js (MIT-Lizenz), Schrift DINish (SIL Open Font License).</li>
+  </ul>
+  <p>Fenster, Türen, Farben, Autos und Kennzeichen sind erfunden oder geschätzt. Das Spiel ist kein amtlicher Stadtplan.</p>
+  <form method="dialog"><button class="blau">Schließen</button></form>
+</dialog>
+
+<script type="module" src="js/seite.js"></script>
+</body>
+</html>
