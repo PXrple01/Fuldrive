@@ -92,6 +92,7 @@ export class Hindernisse {
       const o = this.baeume.ort, h = this.baeume.mass[i * 3];
       if (h > 3 && o[i * 4 + 1] < oben) weg(o[i * 4], -o[i * 4 + 2], r + .08 + h * .013);
     });
+    this.moebel?.schiebe(x, y, r, unten, oben, weg);
     const l = Math.hypot(nx, ny);
     return { x, y, nx: l ? nx / l : 0, ny: l ? ny / l : 0 };
   }

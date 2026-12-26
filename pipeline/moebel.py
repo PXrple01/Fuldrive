@@ -52,7 +52,7 @@ def dazu(name, x, y, w=0., v=0, p=0): D[name].append((float(x), float(y), float(
 def schild(x, y, w, zeichen, mast=True, h=2.25):
     """Mast mit einem oder mehreren Zeichen übereinander, Vorderseite in Richtung w. zeichen: von unten nach oben"""
     z = h
-    for q in zeichen: hoch = GROSS.get(q, (.60, .60))[1]; dazu("schild", x + math.cos(w) * .05, y + math.sin(w) * .05, w, NR[q], (z + hoch / 2) * 40); z += hoch + .04
+    for q in zeichen: hoch = GROSS.get(q, (.60, .60))[1]; dazu("schild", x, y, w, NR[q], (z + hoch / 2) * 40); z += hoch + .04
     if mast: dazu("mast", x, y, w, 0, (z + .02) * 40)
 
 

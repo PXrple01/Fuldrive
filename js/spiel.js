@@ -56,7 +56,7 @@ export class Spiel {
     if (e.nimm('KeyC')) this.zoom = this.zoom > 1.2 ? .75 : this.zoom < .9 ? 1 : 1.5;
     const G = this.geschehen, vorher = this.auto && [this.auto.vx, this.auto.vz]; if (this.auto) this.imAuto(dt); else if (!G.liegt) this.zuFuss(dt); else { e.nimm('Space'); this.teile.hinweis(null); this.ton.fahrt(false, 0, 0, 0, false, dt); }
     const q = this.auto || this.p, k = this.welt.kamera.position, b = this.blick, blick = { x: q.x, y: -q.z, h: k.y, dx: Math.sin(b.w), dy: -Math.cos(b.w), vx: q.vx, vy: -q.vz };
-    this.verkehr.schritt(dt, this.auto, blick); this.welt.fuhrpark.schritt(dt, this.auto); this.welt.leute?.schritt(dt, blick, this.auto);
+    this.verkehr.schritt(dt, this.auto, blick); this.welt.fuhrpark.schritt(dt, this.auto); this.welt.moebel.bewege(dt, q.x, -q.z); this.welt.leute?.schritt(dt, blick, this.auto);
     const a = this.auto; if (a) {
       const s = a.stoss; if (s > 1.2) this.wackel = Math.min(1, this.wackel + s / 16);
       if (a.t.zweirad && s > 5.5) { this.auto = null; a.besetzt = false; this.letztes = a; Object.assign(this.p, { x: a.x, y: a.y + .7, z: a.z, vx: vorher[0], vz: vorher[1], kurs: a.kurs }); this.teile.wechsel(false); G.verletze((s - 4) * 5); if (!G.umwerfen(vorher[0] * .8, 2.4 + s * .12, vorher[1] * .8, s)) this.welt.figur.netz.visible = this.welt.figurSchatten.netz.visible = true; }        // vom Motorrad gestürzt

@@ -145,6 +145,7 @@ export class Auto {
   stosse(stadt) {
     if (this.tempo < .05 && !this.wach) return;
     for (const k of this.kreise()) {
+      stadt.moebel?.ramme(this, k);
       const f = stadt.hindernisse.schiebe(k.x, -k.z, k.r, this.y + .22, this.y + 1.25);
       const dx = f.x - k.x, dz = -f.y - k.z;
       if (!f.nx && !f.ny) continue;

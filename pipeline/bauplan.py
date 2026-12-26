@@ -11,9 +11,9 @@ from osm import alles
 # ------------------------------------------------------------------ Etappen (Text, Stand)
 ETAPPEN = [
     ("Fehler aus deinen Bildern", "", [
-        ("Netze um die Autos", 2), ("Bäume mitten auf der Straße", 2), ("Pflaster an steilen Hängen", 2), ("Haltestellen fehlen", 1)]),
+        ("Netze um die Autos", 2), ("Bäume mitten auf der Straße", 2), ("Pflaster an steilen Hängen", 2), ("Haltestellen fehlen", 2)]),
     ("Bausteine für die ganze Stadt", "Was hier fertig wird, ist sofort in jeder Straße zu sehen.", [
-        ("Haltestellen mit Wartehaus, Schild und Leitstreifen", 1), ("Busnetz: alle Linien fahren, mitfahren und selbst fahren", 1), ("Laternen, Ampeln, Schilder, Bänke, Poller", 1), ("Zäune, Hecken und Mauern vor den Häusern", 1),
+        ("Haltestellen mit Wartehaus, Schild und Leitstreifen", 2), ("Busnetz: alle Linien fahren, mitfahren und selbst fahren", 1), ("Laternen, Ampeln, Schilder, Bänke, Poller", 2), ("Zäune, Hecken und Mauern vor den Häusern", 1),
         ("Schönere Bäume in verschiedenen Arten", 0), ("Tunnel, Unterführungen und Brücken", 0), ("Treppen", 0), ("Läden mit Namen, Schaufenstern und Innenräumen", 0), ("Bahngleise mit Oberleitung", 0)]),
     ("Innenstadt, Straße für Straße", "Jedes Haus wird mit einem echten Foto verglichen.", [
         ("ZOB", 2), ("Bahnhofsplatz", 1), ("Bahnhofstraße", 1), ("Universitätsplatz", 0), ("Marktstraße", 0), ("Friedrichstraße", 0), ("Buttermarkt", 0), ("Unterm Heilig Kreuz", 0), ("Borgiasplatz", 0), ("Domplatz und Dom", 0), ("Michaelskirche", 0), ("Pauluspromenade", 0),

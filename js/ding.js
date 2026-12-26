@@ -7,7 +7,7 @@ const V = THREE.Vector3;
 export const hell = (h, k = 1) => [0, 2, 4].map((i) => Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * k)));
 
 const VERTEX = /* glsl */`
-in vec4 aFarbe, aStoff; in vec2 aUV;
+in vec4 aFarbe, aStoff; in vec2 aUV; uniform float uSchwund;
 #ifdef USE_INSTANCING
 in vec4 iTon;                                      // Farbe (rgb) und Zufallszahl je Stück
 flat out vec4 vTon;
@@ -17,22 +17,24 @@ void main(){
   vec4 p = vec4(position, 1.); vec3 n = normal; vL = position; vLn = normal;
 #ifdef USE_INSTANCING
   p = instanceMatrix * p; n = mat3(instanceMatrix) * n; vTon = iTon;
+  if (uSchwund > .5 && iTon.a > .002) { vec3 m = instanceMatrix[3].xyz; float s = iTon.a * 510.; p.xyz = mix(p.xyz, m, smoothstep(s * .86, s, distance(m, cameraPosition))); }      // am Ende der Sichtweite weich verschwinden
 #endif
   p = modelMatrix * p; vWelt = p.xyz; vN = mat3(modelMatrix) * n; vFarbe = aFarbe; vStoff = aStoff; vUV = aUV;
-  gl_Position = projectionMatrix * viewMatrix * p;
+  vec4 v = viewMatrix * p; if (aStoff.z == 1. || aStoff.z == 2. || aStoff.z == 6. || (aStoff.z > 8.5 && aStoff.z < 11.5)) v.xyz *= .9988;       // Bilder liegen einen Hauch vor ihrer Unterlage, damit nichts flimmert
+  gl_Position = projectionMatrix * v;
 }`;
 
 const FRAGMENT = /* glsl */`
 in vec3 vWelt, vN, vL, vLn; in vec4 vFarbe; flat in vec4 vStoff; in vec2 vUV;
-#ifdef USE_INSTANCING
+#ifdef STUECKE
 flat in vec4 vTon;
 #endif
-uniform sampler2D tBild; uniform float uBoden;
+uniform sampler2D tBild; uniform float uBoden; uniform vec2 uRaster;
 void main(){
   vec3 G = normalize(vN) * (gl_FrontFacing ? 1. : -1.), N = G, blick = normalize(vWelt - cameraPosition); float weit = distance(vWelt, cameraPosition), a = 1.; deckel(vWelt, G);
   vec3 lx = dFdx(vL), ly = dFdy(vL), lw = fwidth(vLn); vec2 ux = dFdx(vUV), uy = dFdy(vUV);          // Unterschiede zum Nachbarpunkt immer vor jeder Verzweigung holen
   vec3 f = vFarbe.rgb * vFarbe.rgb; float glanz = vFarbe.a, leucht = 0.; int art = int(vStoff.z + .5);
-#ifdef USE_INSTANCING
+#ifdef STUECKE
   if (art == 3) f = vTon.rgb * vTon.rgb * (f / .25);                                 // Farbe kommt vom einzelnen Stück
 #endif
   if (vStoff.x > .5) {                                                               // echte Oberfläche (Putz, Stein, Holz …)
@@ -44,10 +46,23 @@ void main(){
     if (art == 7) { vec2 g = vec2(1., .62) * vStoff.w * .1, q = uv / g; q.x += .5 * mod(floor(q.y), 2.); vec2 w = uvw / g; f *= (.93 + .14 * zufall(floor(q) + 7.)) * (1. - .62 * clamp(reihe(q.x, w.x, 0., .012 / g.x) + reihe(q.y, w.y, 0., .012 / g.y), 0., 1.)); }        // Steinplatten mit schmalen Fugen
   } else f *= .92 + .16 * texture(tRauschen, (vL.xy + vL.zx) * .37).a;               // etwas Staub und Wetter
   if (art == 1 || art == 2) { vec4 t = textureGrad(tBild, vUV, ux, uy); f = mix(f, t.rgb * t.rgb, t.a); if (art == 2) { leucht = vStoff.w / 255. * 2.; } }   // Bild; 2 = leuchtet von selbst
+  else if (art == 12) {                                                              // Holz: Maserung entlang der Achse Stoff.w (0 = x, 1 = y, 2 = z)
+    int k = int(vStoff.w + .5); vec3 q = k == 0 ? vL : k == 1 ? vL.yzx : vL.zxy, qx = k == 0 ? lx : k == 1 ? lx.yzx : lx.zxy, qy = k == 0 ? ly : k == 1 ? ly.yzx : ly.zxy; vec2 m = vec2(.22, 3.1), h = vec2(q.y + q.z * .7, 0.);
+    float g = textureGrad(tRauschen, vec2(q.x * m.x, h.x * m.y), vec2(qx.x * m.x, (qx.y + qx.z * .7) * m.y), vec2(qy.x * m.x, (qy.y + qy.z * .7) * m.y)).a, w = textureGrad(tRauschen, vec2(q.x * .9, h.x * 11.), vec2(qx.x * .9, (qx.y + qx.z * .7) * 11.), vec2(qy.x * .9, (qy.y + qy.z * .7) * 11.)).a; f *= .55 + .62 * g + .36 * w;
+  }
   else if (art == 6) { if (textureGrad(tBild, vUV, ux, uy).a < .5) discard; }                    // ausgeschnittene Buchstaben
   else if (art == 4) {                                                               // Gitter aus Stäben: uv in Metern, Stoff.w = Abstand in cm
     float d = vStoff.w * .01, w = (abs(ux.x) + abs(uy.x)) / d; a = reihe(vUV.x / d, w, 0., .16); if (a < .05) discard;
   } else if (art == 5) leucht = vStoff.w / 255.;
+#ifdef STUECKE
+  else if (art == 8 || art == 9) {                                                   // Feld aus einem Bildraster; welches, sagt jedes Stück selbst
+    float nr = floor(vTon.r * 255. + .5) + 256. * floor(vTon.g * 255. + .5); vec2 q = clamp(vUV, 0., 1.), z = vec2(mod(nr, uRaster.x), floor(nr / uRaster.x)), s = vec2(art == 9 ? vTon.b : 1., 1.);
+    vec4 t = textureGrad(tBild, (z + (art == 9 ? q * s * .996 + .002 : q * .994 + .003)) / uRaster, ux * s / uRaster, uy * s / uRaster);
+    if (art == 9) f = mix(f, vec3(.88, .88, .85), t.r); else { a = clamp((t.a - .5) / max(abs(dFdx(t.a)) + abs(dFdy(t.a)), .02) + .5, 0., 1.); if (a < .06) discard; if (gl_FrontFacing) f = t.rgb * t.rgb / max(t.a, .5); }
+  } else if (art == 10 || art == 11) {                                               // Ampellicht: an oder aus
+    bool an = ((int(vTon.r * 255. + .5) >> int(vStoff.w + .5)) & 1) == 1; if (art == 11) { vec4 t = textureGrad(tBild, vUV, ux, uy); f = t.rgb * t.rgb; } leucht = an ? 1. : 0.; f *= an ? 1.25 : art == 11 ? .05 : .13;
+  }
+#endif
   vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float hoch = vWelt.y - uBoden, s0 = sonnig(vWelt, G, 1. - smoothstep(-.5, .5, lk.x - 2.)), s = max(dot(N, uSonne), 0.) * s0, glas = glasdach(vWelt);
   if (art == 4) s = max(s, .5 * s0);
   vec3 l = SONNENLICHT * s + (HIMMELSLICHT * (.95 + (N.y > 0. ? .35 : .65) * N.y) + vec3(.165, .150, .125) * (1. - .55 * max(N.y, 0.))) * (.35 + .65 * lk.y) + vec3(.30, .30, .27) * glas * (.55 + .45 * N.y);
@@ -61,7 +76,7 @@ void main(){
 /** Stoff für ein Ding-Netz. bild: Textur mit Schriften und Tafeln */
 export function dingstoff(bild = null, extra = {}) {
   dingstoff.leer ||= (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1); t.needsUpdate = true; return t; })();
-  return material(VERTEX, FRAGMENT, { uniforms: { tBild: { value: bild || dingstoff.leer }, uBoden: { value: 0 } }, side: THREE.DoubleSide, ...extra });
+  return material(VERTEX, FRAGMENT, { uniforms: { tBild: { value: bild || dingstoff.leer }, uBoden: { value: 0 }, uSchwund: { value: 0 }, uRaster: { value: new THREE.Vector2(...(bild?.raster || [1, 1])) } }, side: THREE.DoubleSide, ...extra });
 }
 
 export class Ding {
@@ -70,7 +85,7 @@ export class Ding {
   /** Farbe und Oberfläche für alles, was danach gebaut wird. stoff: Name einer Material-Schicht, leucht 0–1 */
   farbe(h, { glanz = .12, stoff = null, mass = 0, art = 0, leucht = 0, k = 1 } = {}) {
     const lage = stoff ? this.lagen.lagen.indexOf(stoff) : -1, erste = this.lagen ? this.lagen.lagen.indexOf('putz') : 0;
-    this.jf = [...hell(h, k), Math.round(glanz * 255)]; this.js = [lage < 0 ? 0 : lage >= erste ? lage - erste + 1 : lage + 101, Math.round((mass || (lage < 0 ? 1 : this.lagen.schichten[lage][0])) * 10), art, Math.round(art === 4 || art === 7 ? leucht : leucht * 255)]; return this;
+    this.jf = [...hell(h, k), Math.round(glanz * 255)]; this.js = [lage < 0 ? 0 : lage >= erste ? lage - erste + 1 : lage + 101, Math.round((mass || (lage < 0 ? 1 : this.lagen.schichten[lage][0])) * 10), art, Math.round(art === 4 || art === 7 || art >= 10 ? leucht : leucht * 255)]; return this;
   }
   /** alles in tu() wird mit dieser Matrix verschoben und gedreht */
   mit(m, tu) { const alt = this.m; this.m = alt ? alt.clone().multiply(m) : m; tu(); this.m = alt; return this; }
@@ -83,7 +98,7 @@ export class Ding {
   /** vier Ecken gegen den Uhrzeigersinn; uv = [links, unten, rechts, oben] im Bild */
   viereck(a, b, c, d, uv = [0, 0, 1, 1]) {
     const A = new V(...a), n = new V(...b).sub(A).cross(new V(...d).sub(A)); if (n.lengthSq() < 1e-12) n.copy(new V(...c).sub(A).cross(new V(...d).sub(A))); n.normalize(); const N = n.toArray(), [l, u, r, o] = uv;
-    const s = this.punkt(a, N, l, u); this.punkt(b, N, r, u); this.punkt(c, N, r, o); this.punkt(d, N, l, o); this.i.push(s, s + 1, s + 2, s, s + 2, s + 3);
+    const s = this.punkt(a, N, l, u); this.punkt(b, N, r, u); this.punkt(c, N, r, o); this.punkt(d, N, l, o); this.i.push(s, s + 1, s + 2, s, s + 2, s + 3); return this;
   }
   /** ohne: Seiten weglassen, z. B. 'u' (unten) */
   kasten(x0, x1, y0, y1, z0, z1, ohne = '') {
