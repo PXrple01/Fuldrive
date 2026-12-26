@@ -40,7 +40,9 @@ body[data-zustand="pause"] #titel { background: rgb(18 26 34 / .45); }
 #starts button[aria-checked="true"] { background: var(--gelb); border-color: var(--tinte); font-weight: 700; }
 #los { width: 100%; min-height: 54px; font-size: 20px; }
 .neben { display: flex; gap: 10px; margin-top: 12px; }
-.neben button { flex: 1; border-width: 1.5px; }
+.neben button, .knopf { flex: 1; border-width: 1.5px; padding-inline: 10px; }
+.knopf { display: grid; place-items: center; min-height: 44px; border: 1.5px solid var(--tinte); border-radius: 8px; background: #fff; color: var(--tinte); font: 700 16px/1.15 var(--schrift); text-decoration: none; }
+.knopf:hover { background: #f1ede2; }
 
 /* ---------- Anzeigen im Spiel ---------- */
 #anzeige { position: fixed; inset: 0; pointer-events: none; display: none; }

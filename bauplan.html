@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bauplan – Fulda, Straße für Straße</title>
+<meta name="description" content="Welche Straßen in Fulda schon fertig nachgebaut sind und was als Nächstes kommt.">
+<style>
+@font-face { font-family: DINish; font-weight: 400; src: url(schrift/dinish-latin-400-normal.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: DINish; font-weight: 700; src: url(schrift/dinish-latin-700-normal.woff2) format('woff2'); font-display: swap; }
+:root { --blau: #0c4da2; --gelb: #ffce00; --tinte: #17191b; --grau: #5b6166; --linie: #c9cdd0; --blatt: #fff; --grund: #eceeef; --asphalt: #3a3e41; color-scheme: light; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--grund); color: var(--tinte); font: 400 17px/1.5 DINish, "DIN Alternate", Bahnschrift, "Roboto Condensed", sans-serif; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--gelb); outline-offset: 3px; }
+.breite { width: min(1040px, 100% - 40px); margin-inline: auto; }
+
+header { background: var(--asphalt); color: #fff; padding: 26px 0 0; }
+header .breite { display: grid; gap: 14px; }
+.zurueck { justify-self: start; padding: 9px 14px; border-radius: 7px; background: var(--gelb); color: var(--tinte); font-weight: 700; text-decoration: none; }
+h1 { margin: 26px 0 0; font-size: clamp(38px, 7vw, 68px); line-height: 1; letter-spacing: -.01em; text-wrap: balance; }
+header p { margin: 0; max-width: 58ch; font-size: 19px; }
+.mitte { display: flex; gap: 1.1%; height: 13px; margin: 34px 0 0; }
+.mitte i { flex: 1; background: #fff; opacity: .17; }
+.mitte i.voll { opacity: 1; }
+.stand { padding: 12px 0 24px; font-size: 16px; color: #dfe2e4; }
+
+.zeichen { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 26px 0 0; padding: 0; list-style: none; font-size: 16px; }
+.zeichen li { display: flex; align-items: center; gap: 9px; }
+.schilder { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.schild { padding: 5px 11px 6px; border: 1.5px solid var(--linie); border-radius: 5px; background: var(--blatt); font-size: 16px; line-height: 1.25; }
+.s1 { border-color: var(--tinte); box-shadow: inset 7px 0 0 var(--gelb); padding-left: 17px; }
+.s2 { border-color: #fff; background: var(--blau); color: #fff; font-weight: 700; box-shadow: 0 0 0 1.5px var(--blau); }
+
+main > section { padding: 44px 0 0; }
+h2 { margin: 0; font-size: 28px; line-height: 1.15; text-wrap: balance; }
+h2 + p { margin: 6px 0 0; color: var(--grau); max-width: 62ch; }
+.steht { margin: 14px 0 0; padding: 0 0 0 1.1em; max-width: 66ch; }
+.etappen { margin: 0; padding: 0; list-style: none; counter-reset: e; }
+.etappen > li { display: grid; grid-template-columns: 58px 1fr; padding: 24px 0; border-top: 1.5px solid var(--linie); counter-increment: e; }
+.etappen > li:first-child { border-top: 0; }
+.etappen > li::before { content: counter(e); font-weight: 700; font-size: 34px; line-height: 1; color: var(--grau); }
+h3 { margin: 0 0 4px; font-size: 21px; line-height: 1.2; }
+.etappen p { margin: 0 0 4px; color: var(--grau); }
+.etappen .schilder { margin-top: 12px; }
+
+label { display: block; margin: 20px 0 6px; font-weight: 700; }
+input { width: min(420px, 100%); height: 48px; padding: 0 14px; border: 2px solid var(--tinte); border-radius: 7px; background: var(--blatt); color: inherit; font: inherit; font-size: 18px; }
+#treffer { min-height: 1.5em; margin: 8px 0 14px; color: var(--grau); }
+details { border-top: 1.5px solid var(--linie); }
+summary { display: flex; justify-content: space-between; gap: 16px; padding: 13px 4px; font-size: 19px; font-weight: 700; cursor: pointer; }
+summary::marker { content: ""; }
+summary::-webkit-details-marker { display: none; }
+summary span { font-weight: 400; font-size: 16px; color: var(--grau); }
+summary:hover { background: #e2e5e7; }
+details .schilder { padding: 4px 4px 22px; }
+footer { margin-top: 56px; padding: 20px 0 40px; border-top: 1.5px solid var(--linie); color: var(--grau); font-size: 15px; }
+@media (max-width: 560px) { .etappen > li { grid-template-columns: 1fr; gap: 6px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="breite">
+    <a class="zurueck" href="./">Zum Spiel</a>
+    <h1>Bauplan für Fulda</h1>
+    <p>Die ganze Stadt wird Straße für Straße nachgebaut. Hier siehst du, was fertig ist und was als Nächstes kommt.</p>
+    <div>
+      <div class="mitte" id="mitte" aria-hidden="true"></div>
+      <div class="stand" id="stand" role="status">Der Plan wird geladen …</div>
+    </div>
+  </div>
+</header>
+<main class="breite">
+  <ul class="zeichen" aria-label="Bedeutung der Schilder">
+    <li><span class="schild s2">Blau</span> im Detail fertig</li>
+    <li><span class="schild s1">Gelber Rand</span> daran arbeite ich gerade</li>
+    <li><span class="schild">Weiß</span> steht im Grundbau, Details fehlen noch</li>
+  </ul>
+  <section aria-labelledby="u1">
+    <h2 id="u1">Das steht schon überall</h2>
+    <ul class="steht" id="steht"></ul>
+  </section>
+  <section aria-labelledby="u2">
+    <h2 id="u2">Reihenfolge</h2>
+    <p>Etappe 2 und 3 laufen nebeneinander. Nach jedem fertigen Teil wird das Spiel aktualisiert.</p>
+    <ol class="etappen" id="etappen"></ol>
+  </section>
+  <section aria-labelledby="u3">
+    <h2 id="u3">Alle Straßen</h2>
+    <label for="suche">Deine Straße suchen</label>
+    <input id="suche" type="search" autocomplete="off" spellcheck="false" placeholder="z. B. Adenauerstraße">
+    <p id="treffer" role="status"></p>
+    <div id="viertel"></div>
+  </section>
+  <footer>Straßennamen: © OpenStreetMap-Mitwirkende (ODbL).</footer>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id), mach = (art, klasse, text) => { const e = document.createElement(art); if (klasse) e.className = klasse; if (text !== undefined) e.textContent = text; return e; };
+const WORT = ['Grundbau', 'in Arbeit', 'fertig'];
+const schild = ([name, s]) => { const li = mach('li', 'schild s' + s, name); const h = mach('span', '', ', ' + WORT[s]); h.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'; li.style.position = 'relative'; li.append(h); return li; };
+const liste = (l) => { const u = mach('ul', 'schilder'); u.append(...l.map(schild)); return u; };
+try {
+  const d = await (await fetch('daten/bauplan.json', { cache: 'no-cache' })).json();
+  const punkte = d.etappen.flatMap((e) => e.punkte), fertig = punkte.filter((p) => p[1] === 2).length, arbeit = punkte.filter((p) => p[1] === 1).length;
+  const n = 36, voll = Math.max(1, Math.round((fertig + arbeit * .5) / punkte.length * n)); $('mitte').append(...Array.from({ length: n }, (_, i) => mach('i', i < voll ? 'voll' : '')));
+  const [j, m, t] = d.stand.split('-'); $('stand').textContent = `${fertig} von ${punkte.length} Teilen fertig, ${arbeit} in Arbeit. Stand: ${+t}.${+m}.${j}`;
+  $('steht').append(...d.steht.map((s) => mach('li', '', s)));
+  $('etappen').append(...d.etappen.map((e) => { const li = mach('li'), k = mach('div'); k.append(mach('h3', '', e.name)); if (e.text) k.append(mach('p', '', e.text)); k.append(liste(e.punkte)); li.append(k); return li; }));
+  const zahl = d.viertel.reduce((s, v) => s + v.strassen.length, 0), klar = (s) => s.toLowerCase().replace(/ß/g, 'ss').replace(/strasse|str\./g, 'str').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const zeige = () => {
+    const q = klar($('suche').value.trim()); let treffer = 0; $('viertel').replaceChildren(...d.viertel.map((v) => {
+      const l = q ? v.strassen.filter((s) => klar(s[0]).includes(q)) : v.strassen; treffer += l.length; if (!l.length) return null;
+      const b = mach('details'), s = mach('summary', '', v.name); s.append(mach('span', '', l.length === 1 ? '1 Straße' : l.length + ' Straßen')); b.append(s, liste(l)); b.open = !!q; return b;
+    }).filter(Boolean));
+    $('treffer').textContent = !q ? `${zahl} Straßen in ${d.viertel.length} Gebieten` : treffer ? `${treffer} gefunden` : 'Nichts gefunden. Vielleicht liegt die Straße außerhalb der Karte.';
+  };
+  $('suche').addEventListener('input', zeige); zeige();
+} catch (e) { $('stand').textContent = 'Der Plan konnte nicht geladen werden. Lade die Seite bitte neu.'; }
+</script>
+</body>
+</html>

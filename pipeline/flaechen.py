@@ -16,7 +16,7 @@ from gebiet import *
 from bodenbild import ausschnitt
 from material import M, NAMEN
 from osm import FAHRBAR, alles, um
-import json, verkehr, zob, belagfelder
+import json, verkehr, zob, belagfelder, einbauten
 
 BLOCK, KACHEL, UEBER = 400, 100, 22                  # Rechenblock, Kachel und Überstand, damit an den Rändern alles zusammenpasst
 G = .01                                              # Genauigkeit 1 cm
@@ -122,11 +122,18 @@ def ring_aus(e):
     return f[0].difference(f[1]) if not f[0].is_empty else None
 
 
+def ueber_tage(g):
+    """Tiefgaragen stehen auch im Kataster. Als Haus zählt nur, was im amtlichen 3D-Modell oder im Höhenmodell herausragt"""
+    if "masken" not in ueber_tage.__dict__: ueber_tage.masken = [np.load(ZWISCHEN / f"{n}.npy", mmap_mode="r") for n in ("hausmaske", "dom1", "dgm1")]
+    H, o, u = ueber_tage.masken; x0, y0, x1, y1 = g.bounds; X, Y = np.meshgrid(np.linspace(x0, x1, 9)[1:-1], np.linspace(y0, y1, 9)[1:-1]); w = shapely.contains_xy(g, X, Y); X, Y = (X[w], Y[w]) if w.any() else (np.array([g.representative_point().x]), np.array([g.representative_point().y]))
+    r, c = np.clip((OBEN + RAND - Y).astype(int), 0, H.shape[0] - 1), np.clip((X - LINKS + RAND).astype(int), 0, H.shape[1] - 1); return bool((H[r, c] > 0).mean() > .25 or np.median(np.asarray(o[r, c]) - np.asarray(u[r, c])) > 1.2)
+
+
 def lade():
     """Alles einmal laden und vorbereiten; die Rechenblöcke suchen sich dann heraus, was sie brauchen"""
     t0 = time.time(); D = {}
     nu = list(pickle.load(open(ROH / "alkis" / "Nutzung.pkl", "rb")).values()); D["nutzung"] = [(shapely.make_valid(g), a.get("nutzart") or "", a.get("bez") or "") for g, a in nu]; D["nutzung_baum"] = STRtree([g for g, _, _ in D["nutzung"]])
-    ge = [(g, a) for g, a in pickle.load(open(ROH / "alkis" / "GebaeudeBauwerk.pkl", "rb")).values() if a.get("gebnutzbez") in ("Gebäude", "Turm")]; D["haus"] = [shapely.make_valid(g) for g, _ in ge]; D["haus_baum"] = STRtree(D["haus"])
+    ge = [(g, a) for g, a in pickle.load(open(ROH / "alkis" / "GebaeudeBauwerk.pkl", "rb")).values() if a.get("gebnutzbez") in ("Gebäude", "Turm")]; D["haus"] = [shapely.make_valid(g) for g, _ in ge if ueber_tage(g)]; D["haus_baum"] = STRtree(D["haus"]); print("ohne unterirdische Bauteile:", len(ge) - len(D["haus"]), flush=True)
     # Fahrbahnen
     K = pickle.load(open(ZWISCHEN / "strassenrand.pkl", "rb")); an = defaultdict(list)
     for i, k in enumerate(K):
@@ -143,7 +150,7 @@ def lade():
         profil[i] = halbe_breiten(k, *frei, sg[i], sp[i]); bahn.append(band(glatte_achse(k["xy"]), profil[i]))
     pickle.dump([(k["ids"][0], k["ids"][-1], len(k["ids"]), p) for k, p in zip(K, profil)], open(ZWISCHEN / "fahrbahnen.pkl", "wb"))
     shapely.prepare(strassen); D["haupt"] = np.array([k["rang"] >= 1 or not b.is_empty and shapely.intersection(b, strassen).area > .6 * b.area for k, b in zip(K, bahn)])
-    D["K"], D["bahn"] = K, bahn; D["bahn_baum"] = STRtree(bahn)
+    D["K"], D["bahn"] = K, bahn; D["bahn_baum"] = STRtree(bahn); einbauten.lade(K, bahn); einbauten.D["achsen"] = [LineString(k["xy"]) for k in K]; einbauten.D["achse_baum"] = STRtree(einbauten.D["achsen"])
     knoten = []                                       # Kreuzungen: dort werden die Ecken ausgerundet
     for n, l in an.items():
         if len(l) < 3: continue
@@ -273,7 +280,7 @@ def pol(g):
 teile = lambda g: [] if g.is_empty else [g] if g.geom_type == "Polygon" else [q for q in g.geoms if q.geom_type == "Polygon"]
 
 
-def umrisse(maske, x0, y1, m, mindest, tol):
+def umrisse(maske, x0, y1, m, mindest, tol, loecher=None):
     """Raster → geglättete Flächen"""
     k, h = cv2.findContours(maske.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE); aus = []
     if h is None: return Polygon()
@@ -286,7 +293,7 @@ def umrisse(maske, x0, y1, m, mindest, tol):
         if h[0][i][3] != -1 or p.area < mindest: continue
         p = shapely.make_valid(p); j = h[0][i][2]; loch = []
         while j != -1:
-            if j in ringe and ringe[j].area > mindest: loch.append(shapely.make_valid(ringe[j]))
+            if j in ringe and ringe[j].area > (loecher or mindest): loch.append(shapely.make_valid(ringe[j]))
             j = h[0][j][0]
         aus.append(p.difference(shapely.union_all(loch)) if loch else p)
     return pol(shapely.union_all(aus)) if aus else Polygon()
@@ -324,7 +331,7 @@ def rechne(a):
     ir = ausschnitt("infra", x0, y1, n).astype(np.float32); ndvi = (ir[..., 0] - ir[..., 1]) / (ir[..., 0] + ir[..., 1] + 12)
     gr = cv2.GaussianBlur(np.where(frei, ndvi, 0).astype(np.float32), (0, 0), .8); ge = cv2.GaussianBlur(frei.astype(np.float32), (0, 0), .8); sicher = ge > .4; idx = nd.distance_transform_edt(~sicher, return_distances=False, return_indices=True)
     wert = np.where(sicher, gr / np.maximum(ge, .01), 0); offen = np.where(sicher, wert, -1).astype(np.float32); wert = cv2.GaussianBlur(cv2.medianBlur(wert[tuple(idx)].astype(np.float32), 5), (0, 0), 1.4)
-    gruen = umrisse(wert > GRUENWERT, x0, y1, .4, 4, .2); streifen = umrisse(cv2.GaussianBlur(cv2.medianBlur(offen, 5), (0, 0), 1.2) > GRUENWERT, x0, y1, .4, 3, .22)
+    gruen = umrisse(wert > GRUENWERT, x0, y1, .4, 5, .2, 32); streifen = umrisse(cv2.GaussianBlur(cv2.medianBlur(offen, 5), (0, 0), 1.2) > GRUENWERT, x0, y1, .4, 3, .22)
     # ---- Schichten, von oben nach unten: (Fläche, Material, Art, Merkmale)
     S = []; dazu = lambda g, mat, art, **m: None if g is None or g.is_empty else S.append((g, mat, art, m))
     haus = un([D["haus"][k] for k in D["haus_baum"].query(B)])
@@ -338,7 +345,9 @@ def rechne(a):
     k = D["mauer_baum"].query(B); mauer = pol(dazu_(ohne(un([D["mauer"][i] for i in k if not D["mauer_fest"][i]]), haus), un([D["mauer"][i] for i in k if D["mauer_fest"][i]]))) if len(k) else Polygon(); dazu(mauer, M["beton"], "mauer")
     if B.intersects(zob.BEREICH): S += [q for q in ZOB if q[0].intersects(B)]
     for g, mat, rang, art, t in insel: dazu(pol(ohne(g, bord_aussen)), mat or M["pflaster"], "insel")
+    for q in einbauten.halte(B, fahr, dazu_(haus, mauer)): dazu(q[0], q[1], q[2], **q[3])                    # Wartebereiche der Haltestellen
     dazu(bord, M["bord"], "bord"); dazu(rinne, M["rinne"], "rinne", tief=1)
+    for q in einbauten.beete(B, fahr): dazu(q[0], q[1], q[2], **q[3])                                       # Baumscheiben
     for g, mat, rang, art, t in sorted((q for q in osmf if q[2] >= 40 and q[3] != "insel"), key=lambda q: -q[2]): dazu(g, mat, art, t=t)
     rest = fahr
     for k in sorted(haupt, key=lambda k: -D["K"][k]["rang"]):
@@ -350,6 +359,8 @@ def rechne(a):
     for g, mat, rang, art, t in sorted((q for q in osmf if 20 <= q[2] < 40), key=lambda q: -q[2]):
         if rang >= 22: dazu(g, mat or M["pflaster"], art, t=t)
     for w in sorted((w for w in zug if w[3] >= 5), key=lambda w: (w[2] == M["asphalt"], -w[3])): dazu(w[0], w[2], "weg", achse=w[4])
+    fest_ = un([haus.buffer(1.0), mauer.buffer(1.6) if not mauer.is_empty else mauer, fahr.buffer(2.6), *[w[0].buffer(.4) for w in zug if w[3] in (3, 4)], *[D["bahn"][k].buffer(.5) for k in stich], *[q[0] for q in osmf if q[3] in ("platz", "bahnsteig")]])
+    dazu(einbauten.boeschung(B, fest_), M["gebuesch"], "garten", hang=1)                                    # steile Hänge sind bewachsen
     dazu(pol(ohne(schnitt(gehflaeche, fahr.buffer(6.5)), un([q[0] for q in osmf if q[3] in ("platz", "parkplatz")]))) , 0, "gehflaeche")
     for w in sorted((w for w in zug if w[3] in (3, 4)), key=lambda w: -w[3]): dazu(w[0], w[2], "zufahrt", achse=w[4])
     for k in stich: dazu(D["bahn"][k], BELAG_K[k], "zufahrt", k=int(k), axis=1)

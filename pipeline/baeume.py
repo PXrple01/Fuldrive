@@ -57,6 +57,22 @@ def an_den_strassenrand(x, y, haus):
     return p[:, 0], p[:, 1], bleibt
 
 
+def packe(b):
+    """Bäume nach Blöcken sortiert für den Browser schreiben"""
+    ux, uy, z, h, radius, nadel = (b[k] for k in ("x", "y", "z", "h", "r", "nadel")); farbe = b["farbe"]
+    farbe = entwickeln(farbe)
+    nx, ny = BREIT // BLOCK, HOCH // BLOCK
+    block = ((ux - LINKS) // BLOCK).astype(int) * ny + ((uy - UNTEN) // BLOCK).astype(int)
+    o = np.lexsort((uy, block))
+    ux, uy, z, h, radius, farbe, nadel, block = (v[o] for v in (ux, uy, z, h, radius, farbe, nadel, block))
+    schreibe(WEB / "baeume.bin", dict(
+        x=np.round((ux - LINKS) * 10).astype(np.uint16), y=np.round((uy - UNTEN) * 10).astype(np.uint16),
+        z=np.round((z - 200) * 100).astype(np.uint16), h=np.clip(np.round(h * 5), 1, 255).astype(np.uint8),
+        r=np.clip(np.round(radius * 25), 1, 255).astype(np.uint8), rot=farbe[:, 0].round().astype(np.uint8),
+        gruen=farbe[:, 1].round().astype(np.uint8), blau=farbe[:, 2].round().astype(np.uint8), nadel=nadel.astype(np.uint8)),
+        block=BLOCK, nx=nx, ny=ny, links=LINKS - MITTE[0], unten=UNTEN - MITTE[1], proBlock=np.bincount(block, minlength=nx * ny).tolist())
+
+
 if __name__ == "__main__":
     dgm, dom = (np.load(ZWISCHEN / f"{n}.npy") for n in ("gelaende", "dom1"))
     haus = haeusermaske(pickle.load(open(ZWISCHEN / "haeuser.pkl", "rb")), dgm.shape)
@@ -100,18 +116,8 @@ if __name__ == "__main__":
     z = dgm[y.astype(int), x.astype(int)]
     spitz = np.clip((h - mittel) / h, 0, 1)                      # hoher Wert = kegelförmig (Nadelbaum)
     nadel = (spitz > 0.36) & (h > 7) & (h / radius > 3.2) & (farbe.sum(1) < 250)
-    np.savez(ZWISCHEN / "baeume.npz", x=ux, y=uy, z=z, h=h, r=radius, farbe=farbe, nadel=nadel)
+    np.savez(ZWISCHEN / "baeume_roh.npz", x=ux, y=uy, z=z, h=h, r=radius, farbe=farbe, nadel=nadel)
     np.save(ZWISCHEN / "kronen.npy", krone)
-    farbe = entwickeln(farbe)
-    nx, ny = BREIT // BLOCK, HOCH // BLOCK
-    block = ((ux - LINKS) // BLOCK).astype(int) * ny + ((uy - UNTEN) // BLOCK).astype(int)
-    o = np.lexsort((uy, block))
-    ux, uy, z, h, radius, farbe, nadel, block = (v[o] for v in (ux, uy, z, h, radius, farbe, nadel, block))
-    schreibe(WEB / "baeume.bin", dict(
-        x=np.round((ux - LINKS) * 10).astype(np.uint16), y=np.round((uy - UNTEN) * 10).astype(np.uint16),
-        z=np.round((z - 200) * 100).astype(np.uint16), h=np.clip(np.round(h * 5), 1, 255).astype(np.uint8),
-        r=np.clip(np.round(radius * 25), 1, 255).astype(np.uint8), rot=farbe[:, 0].round().astype(np.uint8),
-        gruen=farbe[:, 1].round().astype(np.uint8), blau=farbe[:, 2].round().astype(np.uint8), nadel=nadel.astype(np.uint8)),
-        block=BLOCK, nx=nx, ny=ny, links=LINKS - MITTE[0], unten=UNTEN - MITTE[1], proBlock=np.bincount(block, minlength=nx * ny).tolist())
+    packe(dict(x=ux, y=uy, z=z, h=h, r=radius, farbe=farbe, nadel=nadel))
     print("Bäume:", len(ux), "davon Nadelbäume", int(nadel.sum()), "| Höhe Median %.1f m, max %.1f m | Kronenradius Median %.1f m"
           % (np.median(h), h.max(), np.median(radius)), "| Kronenfläche %.1f %%" % (krone.mean() * 100))

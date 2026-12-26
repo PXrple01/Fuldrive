@@ -152,7 +152,8 @@ class Mensch {
 
   // ---------- Verhalten ----------
   schritt(dt) {
-    const L = this.L; this.uhr += dt; if (this.lahm > 0) this.lahm -= dt; this.aufStrasse = this.drauf;
+    const L = this.L; this.uhr += dt; if (!this.fall && (this.hoehenUhr = (this.hoehenUhr || 0) - dt) < 0) { this.hoehenUhr = .3; const h = L.stadt.untergrund(this.x, this.z, this.y); if (Math.abs(h - this.y) > .04) this.y = h; }      // auch wer steht, soll auf dem Boden stehen, sobald der genaue Boden geladen ist
+ if (this.lahm > 0) this.lahm -= dt; this.aufStrasse = this.drauf;
     switch (this.zustand) {
       case 'faellt': if (this.fall.schritt(dt, L.autosBei(this.x, this.z, 3.5))) { this.zustand = 'liegt'; this.uhr = 0; this.liegtBis = this.spieler ? .15 : klemme(this.fall.wucht * .22, .5, 9) * zufall(1.3, .7); } if (this.fall.stoss) { L.klang('sturz', this, klemme(this.fall.stoss / 7, .15, 1)); this.fall.stoss = 0; } this.fall.knochen(); this.aufStrasse = true; return;
       case 'liegt': { const n = L.autosBei(this.x, this.z, 3.5).some((a) => a.tempo > .4); if (n) { this.fall.schritt(dt, L.autosBei(this.x, this.z, 3.5)); this.fall.knochen(); } this.vx = this.vz = 0; this.aufStrasse = true; if (this.uhr > this.liegtBis) this.stehAuf(); return; }

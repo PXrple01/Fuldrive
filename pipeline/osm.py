@@ -16,7 +16,8 @@ def alles():
     e = json.load(open(ROH / "osm" / "verkehr.json"))["elements"]
     wege, punkte, rest = [], [], []
     for x in e:
-        x.setdefault("tags", {})
+        t = x.setdefault("tags", {})
+        if t.get("highway") not in (None, "service"): t.pop("service", None)      # Eintragsfehler: die Buttlarstraße ist als Parkplatzgasse markiert
         if x["type"] == "way":
             g = x.get("geometry") or []
             if len(g) > 1 and all(g):
