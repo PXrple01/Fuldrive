@@ -47,17 +47,18 @@ def lade():
             if b - a < 2: continue
             s = np.r_[0, np.cumsum(np.hypot(*np.diff(P[a:b + 1, :2], axis=0).T))]; t = (s / max(s[-1], 1e-6))[1:-1, None]; d = np.abs(P[a + 1:b] - (P[a] + (P[b] - P[a]) * t)) / [.03, .03, .05, .07]; q = d.max(1); k = int(np.argmax(q))
             if q[k] > 1: k += a + 1; bleibt[k] = True; stapel += [(a, k), (k, b)]
-        aus.append(dict(xy=P[bleibt, :2], oben=P[bleibt, 2], unten=P[bleibt, 3]))
+        aus.append(dict(xy=P[bleibt, :2], oben=P[bleibt, 2], unten=P[bleibt, 3], **({"art": w["art"]} if "art" in w else {})))
     return aus
 
 
-BETON, BRUCHSTEIN, STEINE, SANDSTEIN = range(4)
+BETON, BRUCHSTEIN, STEINE, SANDSTEIN = range(4); LADENFRONT = 8
 FARBE = {BETON: (158, 155, 148), BRUCHSTEIN: (156, 132, 110), STEINE: (150, 143, 132), SANDSTEIN: (164, 122, 102)}
 ALT = [(-650, -320), (330, -320), (420, 120), (330, 640), (-420, 660), (-650, 420)]                 # Altstadt mit Dom, Michaelsberg und Schloss (Meter ab Mitte)
 
 
 def art(w, i):
     """Woraus ist die Mauer? In der Altstadt Bruchstein und Sandstein, sonst je nach Höhe Beton oder Mauersteine"""
+    if "art" in w: return LADENFRONT                      # Läden unter der Galerie (vorplatz.py): gezeichnet als Hauswand
     m = w["xy"].mean(0) - MITTE; h = np.median(w["oben"] - w["unten"]); z = (i * 7919 % 997) / 997
     if shapely.contains_xy(shapely.Polygon(ALT), *m): return BRUCHSTEIN if z < .75 or np.hypot(m[0] + 296, m[1] - 275) < 130 else SANDSTEIN
     if h > 1.3: return BETON if z < .62 else STEINE if z < .84 else BRUCHSTEIN
@@ -125,4 +126,5 @@ elif __name__ == "__main__":
             if lang < 3 or np.median(d[z]) < .5: continue
             aus.append(dict(xy=p[z], oben=L[z], unten=np.minimum(R[z], L[z] - .02))); hoch.append((np.median(d[z]), lang))
     hoch = np.array(hoch); print(len(aus), "Mauern, %.1f km;" % (hoch[:, 1].sum() / 1e3), "Höhe (10/50/90 %):", np.percentile(np.repeat(hoch[:, 0], np.maximum(hoch[:, 1], 1).astype(int)), [10, 50, 90]).round(2), "%.0f s" % (time.time() - t0))
+    import vorplatz; aus += vorplatz.mauern(g)
     pickle.dump(aus, open(ZWISCHEN / "mauern.pkl", "wb"))

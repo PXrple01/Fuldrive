@@ -15,7 +15,7 @@ export const werte = {                            // Werte, die alle Shader teil
   tBodenkarte: { value: null }, tWeit: { value: null }, tSchatten: { value: null }, tHimmel: { value: null }, tArt: { value: null },
   tKacheln: { value: null }, tKachelnr: { value: null }, tRauschen: { value: null },
   tStoff: { value: null }, tRelief: { value: null }, tBau: { value: null }, tBauRelief: { value: null }, tFarben: { value: null },
-  uSonne: { value: SONNE }, uZeit: { value: 0 }, uDunst: { value: 9000 },
+  uSonne: { value: SONNE }, uZeit: { value: 0 }, uDunst: { value: 9000 }, uPixel: { value: .001 },                       // uPixel: Größe eines Bildpunkts in 1 m Entfernung
   tSonne1: { value: null }, tSonne2: { value: null }, uSonne1: { value: new THREE.Matrix4() }, uSonne2: { value: new THREE.Matrix4() }, uSonnenbild: { value: new THREE.Vector3(.07, .27, 0) },   // Tiefenbilder aus Sicht der Sonne, siehe sonne.js
 };
 
@@ -27,7 +27,13 @@ uniform sampler2D tBodenkarte, tWeit, tSchatten, tHimmel, tArt, tRauschen;
 uniform highp sampler2D tKachelnr;
 uniform sampler2DArray tKacheln, tStoff, tRelief, tBau, tBauRelief, tFarben;
 uniform vec3 uSonne;
-uniform float uZeit, uDunst;
+uniform float uZeit, uDunst, uPixel;
+// Viele Grafikkarten liefern fwidth() (Unterschied zum Nachbarpunkt) genau an den Kanten der Dreiecke viel zu groß, wenn es in einer
+// Verzweigung steht. Dann zeichnet sich das ganze Drahtnetz ab. Darum gilt: nie mehr, als bei dieser Entfernung und Schräge möglich ist.
+// deckel() gehört an den Anfang von main(), wenn dort mit Metern gerechnet wird. FUSS: Größe des Bildpunkts auf der Fläche in Metern.
+float DECKEL = 1e9, FUSS = .002;
+void deckel(vec3 welt, vec3 N){ vec3 v = welt - cameraPosition; float d = max(length(v), .01), c = max(abs(dot(N, v)) / d, .06); FUSS = d * uPixel / sqrt(c); DECKEL = d * uPixel * 2.5 / c; }
+#define fwidth(x) min(fwidth(x), DECKEL)
 uniform highp sampler2DShadow tSonne1, tSonne2;
 uniform mat4 uSonne1, uSonne2;
 uniform vec3 uSonnenbild;                          // Meter je Punkt (nah, weit), 1 = Bilder sind da

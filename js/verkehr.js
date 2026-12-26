@@ -136,7 +136,10 @@ export class Fahrer {
     if (this.steht > 3.5 + this.geduld * .5 && vorn && this.grund !== 'ampel' && this.grund !== 'halt' && this.grund !== 'vorfahrt' && vorn.s - nase < 7) {
       const grund = vorn.auto?.fahrer?.grund; if (!vorn.auto?.fahrer || vorn.auto.fahrer.zustand !== 'faehrt' || !grund || grund === 'auto' && vorn.auto.fahrer.steht > 12 && !['ampel', 'vorfahrt', 'halt'].includes(grund)) { if (this.steht > this.hupzeit || !this.hupzeit) { this.hupt = zufall(.9, .25); this.hupzeit = this.steht + zufall(9, 3); } if (this.steht > 5 + this.geduld * .4) this.weiche(vorn); }
     } else if (this.steht < 1) this.hupzeit = 0;
+    if (this.schock > this.verkehr.zeit) a = -8.5;
     this.a = klemme(a, -8.5, this.beschl);
+    // Blinker vor dem Abbiegen und beim Halten an der Haltestelle
+    let bl = this.grund === 'halt' ? 2 : 0; for (const e of this.ereignisse) if (e.typ === 'knoten') { if (e.s0 - nase < 12 + v * 2.6 && e.s1 > this.s - 1) bl = e.m.art === 'links' ? 1 : e.m.art === 'rechts' ? 2 : bl; if (e.s1 > this.s - 1) break; } this.auto.blinker = bl;
     if (this.offen < 0 && this.s > this.lang - 6) this.amEnde = true;
   }
 
@@ -203,6 +206,14 @@ export class Fahrer {
     }
   }
 
+  // Nach einem Rempler zurück auf die eigene Strecke. Geht nur, wenn das Auto noch fast richtig steht
+  zurueck() {
+    const a = this.auto, t = a.t, { px, py, p0 } = this, x = a.x + Math.sin(a.kurs) * t.achseV, y = -(a.z + Math.cos(a.kurs) * t.achseV); let d = 1e9, k = -1;
+    for (let i = Math.max(1, Math.floor(this.s - p0) - 12), e = Math.min(px.length - 3, Math.floor(this.s - p0) + 22); i <= e; i++) { const q = (px[i] - x) ** 2 + (py[i] - y) ** 2; if (q < d) { d = q; k = i; } }
+    if (k < 1 || d > 10) return false; const w = Math.atan2(px[k + 1] - px[k - 1], -(py[k + 1] - py[k - 1])) - a.kurs; if (Math.abs(Math.atan2(Math.sin(w), Math.cos(w))) > .75) return false;
+    const alt = [a.x, a.z, a.kurs]; this.s = p0 + k; this.v = 0; this.versatz = null; this.setze(0); this.versatz = { x: alt[0] - a.x, z: alt[1] - a.z, k: Math.atan2(Math.sin(alt[2] - a.kurs), Math.cos(alt[2] - a.kurs)), w: 1 }; [a.x, a.z, a.kurs] = alt; this.zustand = 'faehrt'; this.steht = this.wartet = 0; return true;
+  }
+
   // ---------- Bewegen ----------
   schritt(dt) {
     if ((this.uhr -= dt) < 0) { this.uhr += HALT * zufall(1, .6); if (this.uhr < 0) this.uhr = 0; this.denke(); this.raeume(); }
@@ -211,7 +222,7 @@ export class Fahrer {
   setze(dt) {
     const a = this.auto, t = a.t, p = Fahrer.p ||= {}, q = Fahrer.q ||= {}, w = Fahrer.w ||= {}; this.ort(this.s, p); this.ort(this.s - this.L, q); this.ort(this.s + 1.2, w);
     let dx = p.x - q.x, dy = p.y - q.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; const kurs = Math.atan2(dx, -dy), dreh = dt ? Math.atan2(Math.sin(kurs - a.kurs), Math.cos(kurs - a.kurs)) / dt : 0;
-    a.x = p.x - dx * t.achseV; a.z = -(p.y - dy * t.achseV); a.kurs = kurs; a.vx = dx * this.v; a.vz = -dy * this.v; a.dreh = klemme(dreh, -2, 2);
+    a.x = p.x - dx * t.achseV; a.z = -(p.y - dy * t.achseV); a.kurs = kurs; a.vx = dx * this.v; a.vz = -dy * this.v; if (this.versatz) { const o = this.versatz; o.w -= this.v * (dt || 0) / 11; if (o.w <= 0) this.versatz = null; else { const g = o.w * o.w * (3 - 2 * o.w); a.x += o.x * g; a.z += o.z * g; a.kurs += o.k * g; } } a.dreh = klemme(dreh, -2, 2);
     const vor = Math.atan2(w.x - p.x, -(w.y - p.y)), soll = klemme(Math.atan2(Math.sin(vor - kurs), Math.cos(vor - kurs)), -.6, .6), f = Math.min(1, dt * 8); a.lenk += (soll - a.lenk) * (dt ? f : 1); a.radweg += this.v * dt / t.rad;
     a.bremst = this.a < -.7 || this.v < .1 && this.grund ? 1 : 0; a.wipp += (klemme(-this.a * .0065, -.05, .05) - a.wipp) * f; a.wank += (klemme(this.v * a.dreh * .0075, -.06, .06) - a.wank) * f; a.gas = Math.max(0, this.a / this.beschl);
     if (dt) a.aufBoden(dt, this.verkehr.stadt); if (a.wagen) { a.wagen.folge(dt, this.verkehr.stadt); this.verkehr.fuhrpark.umziehen(a.wagen); }
@@ -234,9 +245,11 @@ export class Verkehr {
     if (blick) { const vx = p.x - blick.x, vy = p.y - blick.y, l = Math.hypot(vx, vy); if (l < 90 || (l < 330 && (vx * blick.dx + vy * blick.dy) / l > .35)) { const h = this.stadt.hoehe(p.x, -p.y) + 1.2; if (l < 60 || this.stadt.hindernisse.frei(blick.x, blick.y, blick.h, p.x, p.y, h) >= 1) return null; } }
     for (const a of this.rollende) { const q = Math.hypot(a.x - p.x, -a.z - p.y); if (q < 13 + (a.t.laenge + ganz * 1.2) / 2) return null; }
     const a = this.fuhrpark.neu(typ, this.farbe(typ), p.x, -p.y, 0, e.merkmal & 1 ? 1e9 : this.stadt.hoehe(p.x, -p.y)), f = new Fahrer(this, a); a.licht = 0;
-    f.beginne(id, s - e.rand[r]); if (e.nurBus) f.v = 0; a.y = e.merkmal & 1 ? this.stadt.untergrund(a.x, a.z, 1e9) : this.stadt.hoehe(a.x, a.z); a.aufBoden(1, this.stadt); a.vy = 0; this.fuhrpark.umziehen(a);
+    a.besetzt = true; f.beginne(id, s - e.rand[r]); if (e.nurBus) f.v = 0; a.y = e.merkmal & 1 ? this.stadt.untergrund(a.x, a.z, 1e9) : this.stadt.hoehe(a.x, a.z); a.aufBoden(1, this.stadt); a.vy = 0; this.fuhrpark.umziehen(a);
     this.fahrer.push(f); this.rollende.push(a); return f;
   }
+  // Das Auto verliert seinen Fahrer und bleibt stehen, wo es ist
+  befreie(f) { f.allesAustragen(); const i = this.fahrer.indexOf(f); if (i >= 0) this.fahrer.splice(i, 1); f.zustand = 'weg'; f.auto.fahrer = null; f.auto.steuer = null; }
   entferne(f) { f.allesAustragen(); const i = this.fahrer.indexOf(f); if (i >= 0) this.fahrer.splice(i, 1); f.auto.fahrer = null; this.fuhrpark.entferne(f.auto); }
 
   // Beim Start überall Autos verteilen, auch in Sichtweite

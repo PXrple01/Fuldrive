@@ -19,8 +19,8 @@ UEBERSTAND, ECKSTEINE, TRAUFGESIMS, STOCKGESIMS, FACHWERK = 2, 4, 8, 16, 32
 STOFFE = ("putz", "putz_rau", "klinker", "backstein", "sandstein", "quader", "bruchstein", "mauer", "bretter", "wellblech", "schiefer", "platten", "glas")
 STOFF = {n: i for i, n in enumerate(STOFFE)}
 # Farben von Rahmen, Türen und Rollläden: dieselbe Liste wie PALETTE in web/js/haeuser.js
-PALETTE = np.array([[int(h[i:i + 2], 16) for i in (0, 2, 4)] for h in ("f1f1ee", "e6dfcb", "c3c6c6", "8b9092", "3a3f44", "3b2a20", "6b4629", "a87545", "3f5c46", "3d5674", "8c3a30", "b4b8ba", "24392e", "d9b64c", "5b2328", "cdbb98")], float)
-WEISS, CREME, HELLGRAU, GRAU, ANTHRAZIT, DUNKELBRAUN, BRAUN, HOLZ, GRUEN, BLAU, ROT, SILBER, DUNKELGRUEN, GELB, WEINROT, SAND = range(16)
+PALETTE = np.array([[int(h[i:i + 2], 16) for i in (0, 2, 4)] for h in ("f1f1ee", "e6dfcb", "c3c6c6", "8b9092", "3a3f44", "3b2a20", "6b4629", "a87545", "3f5c46", "3d5674", "8c3a30", "a9c6ae", "24392e", "d9b64c", "5b2328", "cdbb98")], float)
+WEISS, CREME, HELLGRAU, GRAU, ANTHRAZIT, DUNKELBRAUN, BRAUN, HOLZ, GRUEN, BLAU, ROT, MINT, DUNKELGRUEN, GELB, WEINROT, SAND = range(16)
 RGB = lambda h: np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], float)
 GRUND = {                                          # falls weder ein Foto noch ein Nachbar etwas verrät
     ALTBAU: ["e4d7bb", "dcc594", "d2b172", "e8e1d2", "d3bfa0", "d9b096", "c6c9b9", "d5d0c6", "dfc4ab"], WOHNEN: ["e8e6df", "e3dbca", "dfd3b7", "dad9d4", "d0cdc6", "e1d6c0", "d6c6a5", "e0caB4", "eae8e2"],
@@ -107,7 +107,7 @@ def grenze(pr, von, bis, unten, oben):
 
 def holzton(c, dunkel=False):
     """Nächste Farbe der Palette (für Türen, Rahmen, Balkone)"""
-    q = (np.asarray(c, float) / 255) ** 2; p = (PALETTE / 255) ** 2; d = np.abs(np.log(p + .03) - np.log(q + .03)) @ (.3, .4, .3) + 1.2 * np.abs((p[:, 0] - p[:, 2]) / (p.sum(1) + .05) - (q[0] - q[2]) / (q.sum() + .05)) + .8 * np.abs((p[:, 1] * 2 - p[:, 0] - p[:, 2]) / (p.sum(1) + .05) - (2 * q[1] - q[0] - q[2]) / (q.sum() + .05)); return int(d.argmin())
+    q = (np.asarray(c, float) / 255) ** 2; p = (PALETTE / 255) ** 2; d = np.abs(np.log(p + .03) - np.log(q + .03)) @ (.3, .4, .3) + 1.2 * np.abs((p[:, 0] - p[:, 2]) / (p.sum(1) + .05) - (q[0] - q[2]) / (q.sum() + .05)) + .8 * np.abs((p[:, 1] * 2 - p[:, 0] - p[:, 2]) / (p.sum(1) + .05) - (2 * q[1] - q[0] - q[2]) / (q.sum() + .05)); d[MINT] = 9; return int(d.argmin())      # Mint gibt es nur an von Hand beschriebenen Häusern
 
 
 # ---------- Was die Fotos über ein Haus verraten ----------
@@ -446,9 +446,9 @@ def stile(FA, E, C, P, wahl):
         for n, (w, g, m) in FESTE.items():
             if n in namen[i]: s["wand"], s["ring"], s["stoff"] = RGB(w), RGB(g), m; s.pop("eg", None)
         if s["stoff"] == "putz" and z % 4 == 0 and t != HALLE: s["stoff"] = "putz_rau"
-        s.setdefault("rahmen", WEISS if z % 10 < 8 else BRAUN if z % 2 else ANTHRAZIT); s["rollo"] = [WEISS, CREME, HELLGRAU, WEISS, SILBER, HELLGRAU, SAND, GRAU][(z >> 5) % 8] if s["rahmen"] != ANTHRAZIT else [GRAU, SILBER, ANTHRAZIT][z % 3]
+        s.setdefault("rahmen", WEISS if z % 10 < 8 else BRAUN if z % 2 else ANTHRAZIT); s["rollo"] = [WEISS, CREME, HELLGRAU, WEISS, HELLGRAU, HELLGRAU, SAND, GRAU][(z >> 5) % 8] if s["rahmen"] != ANTHRAZIT else [GRAU, HELLGRAU, ANTHRAZIT][z % 3]
         if s.get("tuer") is None: s["tuer"] = ([BRAUN, DUNKELBRAUN, DUNKELGRUEN, HOLZ, WEINROT, BLAU] if s["alt"] else [WEISS, WEISS, BRAUN, ANTHRAZIT, HOLZ, GRAU, DUNKELBRAUN, WEISS])[(z >> 9) % (6 if s["alt"] else 8)]
-        s["balkon"] = ((z >> 12) % 3, [WEISS, HELLGRAU, GRAU, ANTHRAZIT, CREME, SILBER][(z >> 14) % 6]); s["mass"] = {ALTBAU: (1.02, 1.62, .85), WOHNEN: (1.2, 1.3, .95), MODERN: (1.5, 1.4, .88), BUERO: (1.9, 1.7, .9)}.get(t, (1.1, 1.2, 1.0))
+        s["balkon"] = ((z >> 12) % 3, [WEISS, HELLGRAU, GRAU, ANTHRAZIT, CREME, HELLGRAU][(z >> 14) % 6]); s["mass"] = {ALTBAU: (1.02, 1.62, .85), WOHNEN: (1.2, 1.3, .95), MODERN: (1.5, 1.4, .88), BUERO: (1.9, 1.7, .9)}.get(t, (1.1, 1.2, 1.0))
         g = s.get("geschosse")
         if g: q = np.median(np.array(g)[:, :3], 0); s["mass"] = (float(np.clip(q[2], .7, 2.6)), float(np.clip(q[1] - q[0], .8, 2.3)), .9)
         if s.get("ring") is None and s["alt"] and not s["foto"] and z % 3: s["ring"] = RGB(["a4614a", "93563f", "b07a5c", "b8ad9b", "e8e5da"][(z >> 3) % 5])
@@ -489,6 +489,11 @@ def main():
         if f.get("gaube"): L[w] = gaube(f, S[f["id"]])
     print("Listen fertig %.0f s:" % (time.time() - t0), sum(len(q) for q in L), "Teile an", sum(len(q) > 0 for q in L), "Wänden, davon aus Fotos", sum(len(q) for q, k in zip(L, quelle) if k == 2)); from collections import Counter
     print(Counter(s["stoff"] for s in S.values()).most_common(), "Einfassung", sum(s.get("ring") is not None for s in S.values()), "EG anders", sum(s.get("eg") is not None for s in S.values()), "Klappläden", sum(bool(s["klapp"]) for s in S.values()), Counter(s["rahmen"] for s in S.values()))
+    pickle.dump((S, [[(t.x, t.b, t.y, t.h, t.art, t.teil, t.zu, t.merk, t.c1, t.c2) for t in q] for q in L], quelle, laeden), open(ZWISCHEN / "fassade_vor.pkl", "wb")); fertig(FA, S, L, quelle, laeden, t0)
+
+
+def fertig(FA, S, L, quelle, laeden, t0):
+    import handwand; handwand.anwenden(FA, S, L, Teil)
     pickle.dump(dict(stil=S, liste=[[(t.x, t.b, t.y, t.h, t.art, t.teil, t.zu, t.merk, t.c1, t.c2) for t in q] for q in L], quelle=quelle, laeden=laeden), open(ZWISCHEN / "fassade.pkl", "wb")); packe(FA, S, L, laeden); print("%.0f s" % (time.time() - t0))
 
 
@@ -529,6 +534,7 @@ def packe(FA, S, L, laeden):
         if (s["alt"] and kurz(f["id"], "g") % 2 or schmuck) and f["t"] > 6 and s["stoff"] not in ("fachwerk", "platten", "glas"): fl |= STOCKGESIMS
         if s["stoff"] == "fachwerk": fl |= FACHWERK
         eg = s["eg_z"] - f["z"] if s.get("eg") is not None and "eg_z" in s else 3.35 if fl & STOCKGESIMS else 0; eg = eg if 1.8 < eg < (25 if s["stoff"] == "fachwerk" else 6.5) else 0
+        if s.get("hand"): fl, so, eg = s["merk"], s["sockel_rel"], s.get("eg_h", 0)
         fl_ = sum(t.b * t.h for t in L[w] if t.art != BALKON); wand["stil"].append(k); wand["typ"].append(14 if typ > 13 else typ); wand["merk"].append(fl); wand["sockel"].append(b8(so * 50)); wand["egh"].append(b8(eg * 10)); wand["anteil"].append(b8(255 * min(.9, fl_ / max(4, f["b"] * (f["t"] + f["h"]) / 2)))); wand["rn"].append(len(r))
         for y, l in r:
             inhalt = tuple((round(t.x * 100), round(t.b * 100), int(round((t.y * 100) - y)), round(t.h * 100), t.art, t.teil, t.zu, t.merk, t.c1 | t.c2 << 4) for t in l); alt = wo.get(inhalt); R["ry"].append(max(0, y)); R["rz"].append(len(l))
@@ -541,12 +547,14 @@ def packe(FA, S, L, laeden):
     st = defaultdict(list)
     for i in nr:
         s = S[i]; stoff = s.get("gefach", "putz") if s["stoff"] == "fachwerk" else s["stoff"]; st["egst"].append(STOFF[s.get("egstoff", "putz" if s["stoff"] == "fachwerk" or s.get("eg") is not None and stoff not in ("putz", "putz_rau", "platten", "glas") else stoff)]); st["wand"] += [b8(v) for v in s["wand"]]; st["eg"] += [b8(v) for v in (s["eg"] if s.get("eg") is not None else s["wand"])]; st["sockelfarbe"] += [b8(v) for v in s["sockel"]]; st["ring"] += [b8(v) for v in (s["ring"] if s.get("ring") is not None else s["wand"])]
-        st["laeden"] += [b8(v) for v in s["laeden"]]; st["stoff"].append(STOFF[stoff]); st["gb"].append(0 if s.get("ring") is None else 15 if s["alt"] else 11); st["egan"].append(int(s.get("eg") is not None)); st["saat"].append(kurz(i, "saat") & 255)
+        st["laeden"] += [b8(v) for v in s["laeden"]]; st["stoff"].append(STOFF[stoff]); st["gb"].append(0 if s.get("ring") is None else s.get("gb", 15 if s["alt"] else 11)); st["egan"].append(int(s.get("eg") is not None)); st["saat"].append(kurz(i, "saat") & 255)
     k = np.array(wand["stil"], np.int64); u8 = np.uint8; ex = np.array(T["ex"], np.int32); f = dict(stil=(np.diff(k, prepend=0) & 65535).astype(np.uint16), **{n: np.array(wand[n], u8) for n in ("typ", "merk", "sockel", "egh", "anteil", "rn")}, ry=np.array(R["ry"], np.uint16), rz=np.array(R["rz"], u8), rwie=np.array(R["rwie"], u8), ex=ex.astype(np.uint16), eb=np.array(T["eb"], np.uint16), ey=np.array(T["ey"], u8), eh=np.array(T["eh"], np.uint16), **{n: np.array(T[n], u8) for n in ("ea", "et", "ez", "ef", "ec")}, **{n: np.array(v, u8) for n, v in st.items()})
     # Ladenschilder: Reihe der Wand in der Tabelle, Stelle, Name
-    ort = {int(w): i for i, w in enumerate(zeile)}; schilder = [[ort[w], round(u, 1), name, art] for w, l in laeden.items() if w in ort for name, art, u in l if name]
+    ort = {int(w): i for i, w in enumerate(zeile)}; schilder = [[ort[w], round(u, 1), name, art] for w, l in laeden.items() if w in ort and "#" not in FA[w]["id"] for name, art, u in l if name]
     schreibe(WEB / "fassaden.bin", f, schilder=schilder); print(len(k), "Wände,", len(nr), "Stile,", n, "Reihen,", len(ex), "Teile gespeichert,", len(schilder), "Schilder")
 
 
 if __name__ == "__main__":
-    main()
+    if "schnell" in sys.argv:                      # nur die von Hand beschriebenen Wände neu einsetzen
+        t0 = time.time(); S, L, quelle, laeden = pickle.load(open(ZWISCHEN / "fassade_vor.pkl", "rb")); fertig(json.load(open(ZWISCHEN / "fassaden.json")), S, [[Teil(*t) for t in q] for q in L], quelle, laeden, t0)
+    else: main()

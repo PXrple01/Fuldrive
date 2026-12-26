@@ -7,7 +7,7 @@ const JE_ZEILE = 512, FELDER = 6, BR = 2048;      // Aufbau der Wand-Tabelle und
 export const ART = { FENSTER: 0, TUER: 1, LADEN: 2, TOR: 3, BALKON: 4, KIRCHE: 5, BOGENTOR: 6 };
 
 // Farben von Rahmen, Türen und Rollläden
-export const PALETTE = ['f1f1ee', 'e6dfcb', 'c3c6c6', '8b9092', '3a3f44', '3b2a20', '6b4629', 'a87545', '3f5c46', '3d5674', '8c3a30', 'b4b8ba', '24392e', 'd9b64c', '5b2328', 'cdbb98'];
+export const PALETTE = ['f1f1ee', 'e6dfcb', 'c3c6c6', '8b9092', '3a3f44', '3b2a20', '6b4629', 'a87545', '3f5c46', '3d5674', '8c3a30', 'a9c6ae', '24392e', 'd9b64c', '5b2328', 'cdbb98'];
 
 const VERTEX = /* glsl */`
 in uint nummer;
@@ -79,8 +79,8 @@ vec3 zimmer(vec2 q, float b, float h, vec2 z){
 vec3 fenster(vec2 q, float b, float h, int teil, float zu, vec3 rahmen, vec3 rollo, vec2 z, float hell, vec3 N, float fern){
   vec3 licht = sonne0 * hell + hauch;
   if (fern > .98) return mix(glasfarbe(vec3(.03, .034, .038), N) * .8 + rahmen * licht * .2, rollo * licht, zu);
-  float fl = teil == 0 || teil == 6 ? 1. : teil == 2 || teil == 7 ? 3. : teil == 8 ? 4. : 2.;                // Zahl der Flügel
-  float r = teil == 6 ? .05 : min(.075, b * .1), ob = teil == 3 || teil == 5 ? h * .68 : -1.;             // Höhe des Oberlichts
+  float fl = teil == 0 || teil == 6 || teil == 9 ? 1. : teil == 2 || teil == 7 ? 3. : teil == 8 ? 4. : 2.;                // Zahl der Flügel
+  float r = teil == 6 ? .05 : min(.075, b * .1), ob = teil == 3 || teil == 5 ? h * .68 : teil == 9 ? h * .20 : -1.;             // Höhe des Oberlichts
   float x = q.x / b * fl, fx = fu / b * fl, rx = r / b * fl;
   float gx = reihe(x, fx, rx, 1. - rx) * step(0., q.x) * step(q.x, b), gy = ob > 0. ? streifen(q.y, fv, r, ob - .045) + streifen(q.y, fv, ob + .045, h - r) : streifen(q.y, fv, r, h - r);
   float glas = gx * gy;
@@ -124,17 +124,54 @@ vec3 haustuer(vec2 q, float b, float h, int teil, vec3 f, vec2 z, float hell, ve
   float g = streifen(x, fu, b2 - .13, b2 - .095) * streifen(q.y, fv, .95, teil == 2 ? 1.45 : 1.12); return mix(k, vec3(.55) * licht, g * nah);
 }
 
-vec3 schaufenster(vec2 q, float b, float h, int teil, vec3 f, vec2 z, float hell, vec3 N){
+// Rückwand eines Ladens. p: Stelle auf der Wand, a: Art des Ladens (0 bis 1), fein: Breite eines Bildpunkts dort hinten
+vec3 ladenwand(vec2 p, float a, vec2 z, float fein){
+  vec3 wand = mix(vec3(.50, .47, .42), vec3(.44, .46, .47), z.y), ton = .42 + .30 * cos(6.2832 * (a * 5.3 + vec3(0., .33, .67))); float nahe = 1. - smoothstep(.02, .07, fein);
+  if (a < .42) {                                  // Regale: immer mehrere gleiche Waren nebeneinander
+    float g = p.y / .40, reg = floor(p.x / 1.2), u = zufall(vec2(reg * 3. + floor(p.x / .4), floor(g)) + floor(a * 90.)), w = zufall(vec2(floor(p.x / .085), floor(g) + reg)), hoch = .50 + .34 * u;
+    vec3 ware = mix(ton, .40 + .34 * cos(6.2832 * (u * 2. + vec3(.1, .4, .6))), .5) * mix(1., .75 + .5 * w, nahe), c = mix(wand * .45, ware, smoothstep(hoch + .08, hoch, fract(g)));
+    c = mix(c, vec3(.62, .58, .52), max(reihe(g, fein / .4, .90, 1.), reihe(p.x / 1.2, fein / 1.2, .97, 1.))); return mix(wand, c, step(p.y, 2.05));
+  }
+  if (a < .66) {                                  // Kleidung auf Stangen
+    float g = floor(p.x / .55), lang = .78 + .25 * zufall(vec2(g, a * 40.)), da = step(.16, zufall(vec2(floor(p.x / 1.6), 7. + a * 30.)));
+    vec3 stoff = mix(vec3(.10, .11, .14), mix(vec3(.62, .58, .52), ton, .5), zufall(vec2(g, 2. + a * 50.))) * mix(1., .6 + .8 * zufall(vec2(floor(p.x / .07), 3.)), nahe);
+    return mix(mix(wand, stoff, streifen(p.y, fein, 1.56 - lang, 1.55) * da), vec3(.25), streifen(p.y, fein, 1.56, 1.60) * da);
+  }
+  if (a < .84) {                                  // Café: dunkles Holz, darüber warme Wand mit Bildern
+    vec3 c = mix(mix(vec3(.20, .13, .08), vec3(.26, .20, .15), z.x) * (.8 + .2 * reihe(p.x / .3, fein / .3, .03, 1.)), vec3(.45, .37, .26), step(1.25, p.y));
+    return mix(c, ton * .6, step(.35, zufall(vec2(floor(p.x / 1.1), 4.))) * reihe(p.x / 1.1, fein / 1.1, .2, .75) * streifen(p.y, fein, 1.5, 2.1));
+  }
+  return mix(vec3(.60, .59, .56) * (p.y < .9 ? .8 : 1.), ton, step(.55, zufall(vec2(floor(p.x / 1.5), 9.))) * reihe(p.x / 1.5, fein / 1.5, .2, .7) * streifen(p.y, fein, 1.1, 2.1));        // Büro oder Praxis mit Plakaten
+}
+
+vec3 schaufenster(vec2 q, float b, float h, int teil, vec3 f, vec2 z, float hell, vec3 N, float art){
   vec3 licht = sonne0 * hell + hauch; float n = max(1., floor(b / 1.75 + .5)), x = q.x / b * n, fx = fu / b * n, r = .035 * n / b, unten = teil == 1 ? .04 : .12;
   float glas = reihe(x, fx, r, 1. - r) * streifen(q.y, fv, unten, h - .05); if (h > 2.6) glas *= 1. - streifen(q.y, fv, h - .75, h - .69);
-  // Innenraum mit Auslage und Lampen
-  float t = 5.5 / bl.z; vec2 g = vec2(1e3, ((bl.y > 0. ? h + .15 : -.05) - q.y) / (abs(bl.y) < 1e-4 ? 1e-4 : bl.y)); float s = min(t, g.y), d = s * bl.z; vec2 p = q + bl.xy * s; vec3 c;
-  if (s < t) c = bl.y > 0. ? vec3(.34, .33, .31) + vec3(2.2, 2.0, 1.6) * reihe(p.x / 1.4, fu * 3., .35, .65) * reihe(d / 1.6, fv * 4., .4, .55) : mix(vec3(.17, .14, .11), vec3(.26, .25, .24), z.x) * (.6 + .4 * reihe(p.x / .6, .05, .01, .99));
-  else { vec2 fach = vec2(floor(p.x / .55), floor(p.y / .42)); float w = zufall(fach + floor(z * 40.)); c = mix(vec3(.30, .27, .23), vec3(fract(w * 7.3), fract(w * 3.1), fract(w * 5.7)) * .5, .65 * step(p.y, 2.) * reihe(p.x / .55, .06, .1, .9) * reihe(p.y / .42, .08, .12, .85)); }
-  c *= (.18 + .30 * exp(-d * .35)) * mix(vec3(1.05, 1., .88), vec3(1.), z.y);
-  float t2 = .7 / bl.z; vec2 a = q + bl.xy * t2; float puppe = zufall(vec2(floor(a.x / .8), 3.) + floor(z * 30.)), hoch = .35 + .9 * puppe;                        // Auslage dicht hinter der Scheibe
-  float aus = step(.35, puppe) * step(a.y, hoch) * streifen(fract(a.x / .8), fu / .8, .22, .22 + .5 * fract(puppe * 9.)); c = mix(c, vec3(fract(puppe * 13.), fract(puppe * 29.), fract(puppe * 41.)) * .35 * (hauch + sonne0 * hell * .4 + .1), aus * .85);
-  vec3 k = f * licht; return mix(k, glasfarbe(c, N), clamp(glas, 0., 1.));
+  // Innenraum: Rückwand, Boden und Decke mit Lampen
+  bool cafe = art >= .66 && art < .84; float t = (4.2 + 2.4 * z.x) / bl.z; vec2 g = vec2(1e3, ((bl.y > 0. ? h + .15 : -.05) - q.y) / (abs(bl.y) < 1e-4 ? 1e-4 : bl.y)); float s = min(t, g.y), d = s * bl.z, fein = fu * 2.6; vec2 p = q + bl.xy * s; vec3 c;
+  if (s < t) c = bl.y > 0. ? (cafe ? vec3(.20, .17, .14) : vec3(.36, .35, .33) + vec3(1.7, 1.6, 1.35) * reihe(p.x / 1.8, fein / 1.8, .42, .58) * reihe(d / 1.9, fv * 4., .30, .70)) : mix(vec3(.17, .12, .08), vec3(.27, .26, .25), step(.5, z.x)) * (.75 + .25 * reihe(p.x / .6, fein / .6, .02, 1.));
+  else c = ladenwand(p, art, z, fein);
+  // Einrichtung in der Mitte des Raums
+  float t1 = 2.3 / bl.z; if (t1 < s) {
+    vec2 a = q + bl.xy * t1; float u = zufall(vec2(floor(a.x / 1.6), 5.) + floor(art * 70.)), m = fract(a.x / 1.6) * 1.6 - .8, da = 0.; vec3 k = vec3(.2);
+    if (cafe) { da = max(streifen(a.y, fv * 2., .70, .75) * step(abs(m), .42), step(abs(m), .03) * step(a.y, .72)); da = max(da, step(.3, u) * step(abs(abs(m) - .58), .17) * step(a.y, .90) * step(.42, a.y)); k = vec3(.16, .10, .06); }        // Tische und Stühle
+    else if (art < .42) { da = step(.4, u) * step(abs(m), .5) * step(a.y, 1.15); vec3 ding = mix(vec3(.55, .53, .49), .42 + .30 * cos(6.28 * (zufall(vec2(floor(a.x / .19), floor(a.y / .36))) * 3. + vec3(0., .3, .6))), .55); k = mix(vec3(.50, .42, .33), ding, reihe(a.y / .36, fv * 2. / .36, .14, .80) * reihe(a.x / .19, fu * 2. / .19, .06, .94)); }        // Tische mit Ware
+    else if (art < .66) { da = step(.35, u) * step(abs(m), .55) * streifen(a.y, fv * 2., .45, 1.25); k = mix(vec3(.12), vec3(.5, .47, .42), fract(u * 7.)) * (.7 + .6 * zufall(vec2(floor(a.x / .07), 8.))); }
+    c = mix(c, k, da);
+  }
+  c *= (.16 + .26 * exp(-d * .30)) * (cafe ? vec3(1.12, .95, .70) : mix(vec3(1.05, 1., .90), vec3(1.), z.y));
+  if (cafe) { vec2 a = q + bl.xy * (1.8 / bl.z); a.x = fract(a.x / 1.35) * 1.35 - .675; float l = length((a - vec2(0., 2.05)) * vec2(1., 1.3)); c += vec3(1.5, .85, .35) * (clamp((.13 - l) / max(fu, .01) + .5, 0., 1.) + .10 * exp(-l * 5.)); c *= 1. - .8 * step(abs(a.x), .008) * step(2.1, a.y); }        // Hängelampen
+  // Auslage gleich hinter der Scheibe
+  vec2 a = q + bl.xy * (.65 / bl.z); float u = zufall(vec2(floor(a.x / 1.15), 3.) + floor(art * 30. + z.y * 9.)), m = fract(a.x / 1.15) * 1.15 - .575; vec3 raum = hauch * .8 + sonne0 * hell * .45 + .05;
+  if (art < .42) { float hoch = .22 + .50 * fract(u * 5.), w = .16 + .26 * fract(u * 11.); float fach = floor((m + .6) / .15), wo = zufall(vec2(fach, u * 77.)), ho = hoch + .08 + .20 * wo; vec3 ding = mix(vec3(.66, .64, .59), .44 + .32 * cos(6.28 * (wo * 4. + vec3(0., .33, .67))), .55); c = mix(c, vec3(.66, .64, .60) * raum * (.75 + .25 * step(hoch - .03, a.y)), step(.35, u) * step(abs(m), w + .06) * step(a.y, hoch)); c = mix(c, ding * raum, step(.35, u) * step(abs(m), w) * step(hoch, a.y) * step(a.y, ho) * reihe((m + .6) / .15, fu / .15, .10, .88)); }
+  else if (art < .66 && u > .42) {                // Schaufensterpuppe
+    float bein = step(abs(abs(m) - .075), .055) * streifen(a.y, fv, .10, .86), rumpf = clamp((1. - length(vec2(m / (.19 - .05 * smoothstep(1., 1.25, a.y)), (a.y - 1.16) / .36))) * .2 / max(fu, .004), 0., 1.), kopf = clamp((.095 - length((vec2(m, a.y - 1.62)) * vec2(1.15, .9))) / max(fu, .004) + .5, 0., 1.);
+    c = mix(c, mix(vec3(.10, .12, .18), vec3(.42, .36, .28), fract(u * 17.)) * raum, bein); c = mix(c, (.34 + .30 * cos(6.28 * (u * 9. + vec3(0., .33, .67)))) * raum, rumpf); c = mix(c, vec3(.72, .64, .56) * raum, max(kopf, step(abs(m), .035) * streifen(a.y, fv, 1.45, 1.56))); c = mix(c, vec3(.5) * raum, step(abs(m), .3) * step(a.y, .10));
+  }
+  vec3 k = f * licht, v = reflect(normalize(vWelt - cameraPosition), N), i = mix(glasfarbe(c, N), spiegelbild(v) * (.4 + .6 * himmel), .10);
+  // einzelne Plakate auf der Scheibe
+  float nr = floor(x), w = zufall(vec2(nr + 2., art * 51. + z.y * 13.)); if (w < .20) { vec2 e = vec2((fract(x) - .5) * b / n, q.y - 1.45); float da = streifen(e.x, fu, -.30, .30) * streifen(e.y, fv, -.42, .42); vec3 bunt = .52 + .34 * cos(6.28 * (w * 19. + vec3(0., .33, .67))); bunt = mix(bunt, vec3(.86, .85, .82), step(e.y, -.08) * .9); bunt = mix(bunt, vec3(.25), nah * step(e.y, -.14) * reihe(e.y / .075, fv / .075, .3, .6) * step(abs(e.x), .22) * .7); i = mix(i, bunt * licht * .72, da * .92); }
+  return mix(k, i, clamp(glas, 0., 1.));
 }
 
 vec3 garagentor(vec2 q, float b, float h, int teil, vec3 f, float hell){
@@ -165,7 +202,7 @@ void main(){
     float neigung = float(b.x) / 65535. * 1.5707963, si = sin(neigung), co = cos(neigung);
     vec3 auf = vNormale * co + vec3(0., si, 0.), quer = vec3(-vNormale.z, 0., vNormale.x), n0 = vec3(0., co, 0.) - vNormale * si;
     float hang = si > .1 ? vUV.y / si : dot(vWelt, vNormale), laengs = dot(vWelt, quer);
-    vec2 uv = vec2(laengs, hang) / st.y, gx = dFdx(uv), gy = dFdy(uv);
+    vec2 uv = vec2(laengs, hang) / st.y, gx = vec2(dot(dx, quer), si > .1 ? ux.y / si : dot(dx, vNormale)) / st.y, gy = vec2(dot(dy, quer), si > .1 ? uy.y / si : dot(dy, vNormale)) / st.y;
     vec3 t, r;
     if (st.x < 0.) { t = textureGrad(tStoff, vec3(uv, -st.x - 1.), gx, gy).rgb / .35; r = textureGrad(tRelief, vec3(uv, -st.x - 1.), gx, gy).rgb; }
     else { t = textureGrad(tBau, vec3(uv, st.x), gx, gy).rgb / .35; r = textureGrad(tBauRelief, vec3(uv, st.x), gx, gy).rgb; }
@@ -308,7 +345,7 @@ void main(){
           q = clamp(q, vec2(0.), vec2(w, h)); vec2 aus = q + schatten; float weich = max(fu, .004), hell = s0 > .001 ? clamp((min(aus.x, w - aus.x)) / weich + .5, 0., 1.) * clamp((min(aus.y, h - aus.y)) / weich + .5, 0., 1.) : 0.; hell = mix(hell, .6, fern);
           if (art == 0u) ganz = fenster(q, w, h, teil, zu, pal, pal2, z, hell, N, fern);
           else if (art == 1u || art == 6u) ganz = haustuer(q, w, h, art == 6u ? 3 : teil, pal, z, hell, N);
-          else if (art == 2u) ganz = schaufenster(q, w, h, teil, pal, z, hell, N);
+          else if (art == 2u) ganz = schaufenster(q, w, h, teil, pal, z, hell, N, zufall(vec2(saat * 1.7, saat * .37 + 4.)));
           else if (art == 3u) ganz = garagentor(q, w, h, teil, pal, hell);
           else {                                   // Kirchenfenster: Bleiglas
             float gl = 1. - max(reihe(q.x / .42, fu / .42, 0., .09), reihe(q.y / .55, fv / .55, 0., .07)) * nah, r = zufall(floor(q / vec2(.14, .18)) + saat); ganz = mix(vec3(.05) * (sonne0 + hauch), glasfarbe(mix(vec3(.05, .055, .06), vec3(fract(r * 5.), fract(r * 11.), fract(r * 17.)) * .10, .5 * nah), N), gl);

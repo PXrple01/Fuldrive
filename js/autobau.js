@@ -322,13 +322,13 @@ uniform sampler2D tSchild, tSchrift;
 float rund(vec2 p, vec2 m, vec2 h, float r){ vec2 q = abs(p - m) - h + r; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; return clamp(.5 - d / max(fwidth(d), 1e-4), 0., 1.); }
 float linie(vec2 p, vec2 a, vec2 b){ vec2 n = normalize(vec2(a.y - b.y, b.x - a.x)); return dot(p - a, n); }
 float strich(float d, float b){ float w = max(fwidth(d), 1e-4); return streifen(d, w, -b, b); }
-vec4 schrift(float zeile, vec2 q){ vec4 c = texture(tSchrift, vec2(clamp(q.x, .004, .996), (zeile + 1. - clamp(q.y, .03, .97)) / 16.)); return c * step(abs(q.x - .5), .5) * step(abs(q.y - .5), .5); }
-vec3 schild(vec2 q){ vec3 c = texture(tSchild, vec2(q.x, (floor(vInfo.y) + 1. - q.y) / 8.)).rgb; return c * c; }
+vec4 schrift(float zeile, vec2 q){ vec4 c = textureLod(tSchrift, vec2(clamp(q.x, .004, .996), (zeile + 1. - clamp(q.y, .03, .97)) / 16.), max(log2(FUSS * 400.), 0.)); return c * step(abs(q.x - .5), .5) * step(abs(q.y - .5), .5); }
+vec3 schild(vec2 q){ vec3 c = textureLod(tSchild, vec2(q.x, (floor(vInfo.y) + 1. - q.y) / 8.), max(log2(FUSS * 900.), 0.)).rgb; return c * c; }
 
 // Was spiegelt sich im Lack? Oben Himmel, am Horizont Häuser und Bäume, unten Straße
 vec3 umgebung(vec3 r, float sonne){
   vec3 himmel = himmelsfarbe(vec3(r.x, max(r.y, .02), r.z)), rand = vec3(.115, .125, .105) * (.7 + .5 * sonne), boden = vec3(.105, .105, .105) * (.5 + .9 * sonne);
-  float h = r.y + (texture(tRauschen, vec2(atan(r.z, r.x) * .8, .37)).a - .5) * .22;
+  float h = r.y + (textureLod(tRauschen, vec2(atan(r.z, r.x) * .8, .37), 1.).a - .5) * .22;
   return mix(boden, mix(rand, himmel, smoothstep(.10, .24, h)), smoothstep(-.05, .03, r.y));
 }
 
@@ -384,7 +384,7 @@ void koffer(vec3 p, float z0, float z1, float y0, float y1){
 }
 
 void main(){
-  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt), p = vP;
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt), p = vP; deckel(vWelt, n);
   if (!gl_FrontFacing) n = -n;
   vec2 yz = vec2(p.z, p.y), xy = vec2(abs(p.x), p.y);
   float vorn = step(0., p.z), links = step(0., p.x); laengs = p.x > 0. ? -p.z : p.z;
@@ -500,7 +500,7 @@ const FRAGMENT_RAD = /* glsl */`
 in vec3 vWelt, vN, vP, vNo; flat in vec3 vFarbe; flat in vec4 vInfo, vMehr, vZu; flat in float vTeil; in vec2 vUV; in float vDelle;
 float strich(float d, float b){ float w = max(fwidth(d), 1e-4); return streifen(d, w, -b, b); }
 void main(){
-  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt);
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt); deckel(vWelt, n); DECKEL *= 3.;       // Das Rad ist im Modell 1 m groß, in echt nur ein Drittel
   float r = length(vP.yz), w = atan(vP.y, vP.z), fr = fwidth(r);
   float felge = streifen(r, fr, -1., .665) * step(0., vP.x), art = vMehr.y, W = w / 6.2831853; vec3 k = vec3(.013); float metall = 0.;
   k *= 1. + step(.93, r) * .8 * reihe(w * 9., max(fwidth(w * 9.), .001), 0., .3) + .5 * strich(r - .80, .006);                                        // Reifen mit Profil

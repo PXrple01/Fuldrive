@@ -4,6 +4,7 @@ import { KARTE } from './gemeinsam.js';
 import { Karte, KleineKarte, GrosserPlan, ORTE, ZOB } from './karte.js';
 import { Verkehr } from './verkehr.js';
 import { farbeFuer } from './auto.js';
+import { Geschehen } from './geschehen.js';
 
 const wickel = (w) => Math.atan2(Math.sin(w), Math.cos(w));                 // Winkel auf -180° bis 180° bringen
 const weich = (tempo, dt) => 1 - Math.exp(-tempo * dt);
@@ -18,7 +19,7 @@ export class Spiel {
     this.auto = null; this.blick = { w: 0, n: -.12 }; this.zoom = 1; this.weg = 4; this.wackel = 0; this.zeit = 0;
     this.auge = new THREE.Vector3(); this.karte = new Karte(welt.kartenBild, welt.netz, welt.hindernisse, welt.plan);
     this.klein = new KleineKarte(teile.plan, this.karte); this.gross = new GrosserPlan(teile.grossePlan, this.karte, (x, y, name) => this.setzeZiel(x, y, name));
-    this.verkehr = new Verkehr(welt.netz, welt, welt.fuhrpark, { zahl: welt.handy ? 24 : 46 }); this.verkehr.farbe = farbeFuer;
+    this.verkehr = new Verkehr(welt.netz, welt, welt.fuhrpark, { zahl: welt.handy ? 24 : 46 }); this.verkehr.farbe = farbeFuer; welt.verkehr = this.verkehr; this.geschehen = new Geschehen(this);
     this.laeuft = false; this.fahrt = null; this.strasse = ''; this.anders = 0; this.naechsteSuche = 0;
   }
 
@@ -33,7 +34,7 @@ export class Spiel {
     if (a) { Object.assign(a, { x: ost, z: -nord, y: this.welt.untergrund(ost, -nord, 1e9), kurs: w, vx: 0, vz: 0, vy: 0, dreh: 0, wach: true }); a.aufBoden(1, this.welt); a.vy = 0; this.welt.fuhrpark.umziehen(a); }
     const f = this.welt.hindernisse.schiebe(ost, nord, .35, this.welt.untergrund(ost, -nord, 1e9), this.welt.untergrund(ost, -nord, 1e9) + 1.8);
     Object.assign(this.p, { x: f.x, z: -f.y, vx: 0, vz: 0, vy: 0, kurs: w }); this.p.y = this.welt.untergrund(this.p.x, this.p.z, 1e9);
-    this.blick.w = w; this.blick.n = a ? -.16 : -.10; this.auge.set(0, -1e6, 0); this.naechsteSuche = 0; this.verkehr.fuelle(ost, nord);
+    this.blick.w = w; this.blick.n = a ? -.16 : -.10; this.auge.set(0, -1e6, 0); this.naechsteSuche = 0; this.verkehr.fuelle(ost, nord); this.welt.leute?.fuelle(ost, nord);
   }
 
   setzeZiel(x, y, name = '') {
@@ -53,10 +54,14 @@ export class Spiel {
     if (e.nimm('KeyE') | e.nimm('KeyF') | e.nimm('Enter')) this.auto ? this.aussteigen() : this.einsteigen();
     if (e.nimm('KeyR')) { const o = this.ort; this.springe(o.x, o.y); this.teile.melde('Zurück auf die Straße gestellt'); }
     if (e.nimm('KeyC')) this.zoom = this.zoom > 1.2 ? .75 : this.zoom < .9 ? 1 : 1.5;
-    if (this.auto) this.imAuto(dt); else this.zuFuss(dt);
-    { const q = this.auto || this.p, k = this.welt.kamera.position, b = this.blick; this.verkehr.schritt(dt, this.auto, { x: q.x, y: -q.z, h: k.y, dx: Math.sin(b.w), dy: -Math.cos(b.w), vx: q.vx, vy: -q.vz }); }
-    this.welt.fuhrpark.schritt(dt, this.auto);
-    if (this.auto && this.auto.stoss > 1.2) { const s = this.auto.stoss; if (this.zeit - (this.letzterKnall || 0) > .12) { this.ton.knall(s / 13); this.letzterKnall = this.zeit; } this.wackel = Math.min(1, this.wackel + s / 16); }
+    const G = this.geschehen, vorher = this.auto && [this.auto.vx, this.auto.vz]; if (this.auto) this.imAuto(dt); else if (!G.liegt) this.zuFuss(dt); else { e.nimm('Space'); this.teile.hinweis(null); this.ton.fahrt(false, 0, 0, 0, false, dt); }
+    const q = this.auto || this.p, k = this.welt.kamera.position, b = this.blick, blick = { x: q.x, y: -q.z, h: k.y, dx: Math.sin(b.w), dy: -Math.cos(b.w), vx: q.vx, vy: -q.vz };
+    this.verkehr.schritt(dt, this.auto, blick); this.welt.fuhrpark.schritt(dt, this.auto); this.welt.leute?.schritt(dt, blick, this.auto);
+    const a = this.auto; if (a) {
+      const s = a.stoss; if (s > 1.2) this.wackel = Math.min(1, this.wackel + s / 16);
+      if (a.t.zweirad && s > 5.5) { this.auto = null; a.besetzt = false; this.letztes = a; Object.assign(this.p, { x: a.x, y: a.y + .7, z: a.z, vx: vorher[0], vz: vorher[1], kurs: a.kurs }); this.teile.wechsel(false); G.verletze((s - 4) * 5); if (!G.umwerfen(vorher[0] * .8, 2.4 + s * .12, vorher[1] * .8, s)) this.welt.figur.netz.visible = this.welt.figurSchatten.netz.visible = true; }        // vom Motorrad gestürzt
+    }
+    G.schritt(dt);
     e.neu.clear(); this.kamera(dt); this.anzeigen(dt);
   }
 
@@ -85,22 +90,24 @@ export class Spiel {
     p.x = Math.max(KARTE.links + 4, Math.min(KARTE.links + KARTE.breit - 4, p.x)); p.z = Math.max(-(KARTE.unten + KARTE.hoch - 4), Math.min(-(KARTE.unten + 4), p.z));
     // Springen und Fallen
     const h = w.untergrund(p.x, p.z, p.y); if (e.nimm('Space') && !p.luft && !nass) { p.vy = 5.1; p.luft = true; }
-    if (p.luft || p.y - h > .45) { p.luft = true; p.vy -= 14.5 * dt; p.y += p.vy * dt; if (p.y <= h && p.vy <= 0) { p.y = h; if (p.vy < -4) this.ton.schritt(0, 7); p.vy = 0; p.luft = false; } } else p.y = h > p.y ? h : p.y + (h - p.y) * weich(24, dt);
+    if (p.luft || p.y - h > .45) { p.luft = true; p.vy -= 14.5 * dt; p.y += p.vy * dt; if (p.y <= h && p.vy <= 0) { p.y = h; const v = -p.vy; if (v > 4) this.ton.schritt(0, 7); p.vy = 0; p.luft = false; this.geschehen.sturz(v); if (this.geschehen.liegt) return; } } else p.y = h > p.y ? h : p.y + (h - p.y) * weich(24, dt);
     p.sinkt += ((nass ? .82 : 0) - p.sinkt) * weich(3.5, dt);
     const v = Math.hypot(p.vx, p.vz), fig = w.figur; if (fig.bewege(dt, nass ? v * .9 : v, p.luft)) this.ton.schritt(nass ? 2 : w.untergrundArt(p.x, p.z).fest ? 0 : 1, v);
     fig.setze(p.x, p.y - p.sinkt, p.z, p.kurs); w.figurSchatten.schritt((x, z) => w.untergrund(x, z, p.y)); w.figurSchatten.netz.visible = !nass;
     this.ton.fahrt(false, 0, 0, 0, false, dt);
-    const a = this.naechstesAuto(); this.teile.hinweis(a ? 'einsteigen' : null);
+    const a = this.naechstesAuto(); this.teile.hinweis(!a ? null : a.fahrer ? 'Fahrer herausziehen' : a.t.zweirad ? 'Aufsteigen' : 'Einsteigen');
   }
 
   naechstesAuto() {
     const p = this.p; let b = null, w = 1e9;
-    this.welt.fuhrpark.inDerNaehe(p.x, p.z, 5, (a) => { const X = p.x - a.x, Z = p.z - a.z, q = Math.sin(a.kurs), k = Math.cos(a.kurs), d = Math.hypot(Math.max(0, Math.abs(X * q + Z * k) - a.t.laenge / 2), Math.max(0, Math.abs(X * k - Z * q) - a.t.breite / 2)); if (d < 1.9 && Math.abs(a.y - p.y) < 1.5 && d < w) { w = d; b = a.zug || a; } });
+    this.welt.fuhrpark.inDerNaehe(p.x, p.z, 5, (a) => { if (a.ausgebrannt || a.tempo > 3.2) return; const X = p.x - a.x, Z = p.z - a.z, q = Math.sin(a.kurs), k = Math.cos(a.kurs), d = Math.hypot(Math.max(0, Math.abs(X * q + Z * k) - a.t.laenge / 2), Math.max(0, Math.abs(X * k - Z * q) - a.t.breite / 2)); if (d < 1.9 && Math.abs(a.y - p.y) < 1.5 && d < w) { w = d; b = a.zug || a; } });
     return b;
   }
 
   einsteigen() {
-    const a = this.naechstesAuto(); if (!a) return; this.auto = a; a.wach = true; a.licht = 1; this.ton.tuer(); this.ton.anlassen();
+    if (this.geschehen.liegt) return; const a = this.naechstesAuto(); if (!a) return;
+    if (a.fahrer) { const m = this.geschehen.raus(a.fahrer, true); if (m) this.welt.leute.erschrecke(m, 16); }
+    this.auto = this.letztes = a; this.welt.fuhrpark.wecke(a); a.besetzt = true; a.blinker = 0; a.steuer = null; a.licht = 1; this.ton.tuer(); this.ton.anlassen();
     this.welt.figur.netz.visible = this.welt.figurSchatten.netz.visible = false; this.teile.wechsel(true); this.ein.letzterBlick = -1e9;
   }
 
@@ -111,7 +118,7 @@ export class Spiel {
       if (Math.hypot(s.x - x, -s.y - z) > .25 && seite > 0) continue;
       Object.assign(p, { x: s.x, z: -s.y, y: this.welt.untergrund(s.x, -s.y, a.y + .3), vx: 0, vz: 0, vy: 0, luft: false, kurs: a.kurs + seite * Math.PI / 2, sinkt: 0 }); break;
     }
-    a.licht = 0; this.auto = null; this.ton.tuer(); this.welt.figur.netz.visible = this.welt.figurSchatten.netz.visible = true; this.teile.wechsel(false);
+    a.licht = 0; a.besetzt = false; a.verlassen = this.geschehen.zeit; this.auto = null; this.ton.tuer(); this.welt.figur.netz.visible = this.welt.figurSchatten.netz.visible = true; this.teile.wechsel(false);
   }
 
   imAuto(dt) {

@@ -14,11 +14,14 @@ import { baueMauern } from './mauern.js';
 import { baueMarkierung } from './markierung.js';
 import { Hindernisse } from './hindernisse.js';
 import { baueZob, ort } from './zob.js';
+import { baueWahrzeichen } from './wahrzeichen.js';
+import { baueVorplatz } from './vorplatz.js';
 import { baueHimmel, baueRauschen } from './himmel.js';
 import { Fuhrpark } from './auto.js';
 import { Figur } from './figur.js';
 import { FigurSchatten } from './schatten.js';
 import { Netz } from './netz.js';
+import { Leute } from './leute.js';
 
 // Damit in der Ferne nichts flackert, wird in zwei Runden gezeichnet: erst alles ab 180 m, dann alles bis 200 m.
 // So hat die Grafikkarte für beide Bereiche genug Genauigkeit, um "vorne" und "hinten" zu unterscheiden.
@@ -43,7 +46,7 @@ export class Welt {
 
   async lade(melde) {
     const karte0 = this.handy ? 'bodenkarte_klein.webp' : 'bodenkarte.webp', stoffe = this.handy ? 'stoffe_klein.bin' : 'stoffe.bin';
-    const { dateien: d, pakete } = await ladeDateien(['haeuser.bin', 'fassaden.bin', 'gelaende.bin', 'umland.bin', 'baeume.bin', karte0, stoffe, 'relief.bin', 'material.json', 'farbe1.webp', 'farbe2.webp', 'farbe3.webp', 'weit.webp', 'schatten.webp', 'himmel.webp', 'bodenart.png', 'bruecken.json', 'bruecken.webp', 'mauern.bin', 'markierung.bin', 'zeichen.webp', 'verkehr.bin', 'plan.json', 'figur.bin', 'figur.webp', 'karte.webp'], melde);
+    const { dateien: d, pakete } = await ladeDateien(['haeuser.bin', 'fassaden.bin', 'gelaende.bin', 'umland.bin', 'baeume.bin', karte0, stoffe, 'relief.bin', 'material.json', 'farbe1.webp', 'farbe2.webp', 'farbe3.webp', 'weit.webp', 'schatten.webp', 'himmel.webp', 'bodenart.png', 'bruecken.json', 'bruecken.webp', 'mauern.bin', 'markierung.bin', 'zeichen.webp', 'verkehr.bin', 'plan.json', 'figur.bin', 'figur.webp', 'karte.webp', 'fronten.json', 'vorplatz.json'], melde);
     const [haeuser, gelaende, umland, baeume, bu, bw, bs, bh, ba, bruecken, bb, verkehr, plan, figur, bf, karte, mauern, markierung, bz, fassaden] = await Promise.all([entpacke(d['haeuser.bin']), entpacke(d['gelaende.bin']), entpacke(d['umland.bin']),
       entpacke(d['baeume.bin']), alsBild(d[karte0]), alsBild(d['weit.webp']), alsBild(d['schatten.webp']), alsBild(d['himmel.webp']), alsBild(d['bodenart.png']),
       d['bruecken.json'].text().then(JSON.parse), alsBild(d['bruecken.webp']), entpacke(d['verkehr.bin']), d['plan.json'].text().then(JSON.parse), entpacke(d['figur.bin']), alsBild(d['figur.webp']), alsBild(d['karte.webp']), entpacke(d['mauern.bin']), entpacke(d['markierung.bin']), alsBild(d['zeichen.webp']), entpacke(d['fassaden.bin'])]);
@@ -59,9 +62,9 @@ export class Welt {
     this.haeuser = baueHaeuser(haeuser, fassaden, lagen); this.anbauten = new Anbauten(lagen, this.handy ? 80 : 130);
     this.baeume = new Baeume(baeume);
     this.bruecken = new Bruecken(bruecken, textur(bb, { schaerfe: a }), (x, y) => this.boden.hoehe(x, y), this.netz.kanten);
-    const wand = baueMauern(mauern, lagen), zob = this.zob = baueZob(lagen, (x, y) => this.boden.hoehe(x, y), karte);
-    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.anbauten.gruppe, this.bruecken.gruppe, wand.gruppe, zob.gruppe, this.baeume.gruppe);
-    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse.concat(wand.hindernisse, zob.hindernisse), this.baeume);
+    const wand = baueMauern(mauern, lagen), zob = this.zob = baueZob(lagen, (x, y) => this.boden.hoehe(x, y), karte), wahr = baueWahrzeichen(lagen, JSON.parse(await d['fronten.json'].text())), platz = this.platz = baueVorplatz(lagen, JSON.parse(await d['vorplatz.json'].text()), (x, y) => this.boden.hoehe(x, y));
+    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.anbauten.gruppe, this.bruecken.gruppe, wand.gruppe, zob.gruppe, wahr.gruppe, platz.gruppe, this.baeume.gruppe);
+    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse.concat(wand.hindernisse, zob.hindernisse, wahr.hindernisse, platz.hindernisse), this.baeume);
     this.artLesen(ba); this.kartenBild = karte;
     this.fuhrpark = new Fuhrpark(this); this.fuhrpark.parken(this.netz, farbe.plaetze);
     // Wartende Busse in den schrägen Parkbuchten am ZOB
@@ -69,9 +72,16 @@ export class Welt {
     this.figur = new Figur(figur, textur(bf, { schaerfe: a })); this.figurSchatten = new FigurSchatten(this.figur);
     this.szene.add(this.fuhrpark.gruppe, this.figur.netz, this.figurSchatten.netz);
     const s = this.sonnenschatten = new Sonnenschatten(this.renderer, this.handy);
-    for (const g of [this.haeuser, this.bruecken.gruppe, wand.gruppe, zob.gruppe]) g.traverse((n) => { if (n.isMesh && !n.material.alphaToCoverage && !n.userData.fern && !n.userData.ohneSchatten) s.dazu(n, null, n.userData.saum ? [1] : [1, 2]); });
+    for (const g of [this.haeuser, this.bruecken.gruppe, wand.gruppe, zob.gruppe, wahr.gruppe, platz.gruppe]) g.traverse((n) => { if (n.isMesh && !n.material.alphaToCoverage && !n.userData.fern && !n.userData.ohneSchatten) s.dazu(n, null, n.userData.saum ? [1] : [1, 2]); });
     this.baeume.wirfSchatten(s); this.anbauten.wirfSchatten(s);
     this.kacheln = new Fernbild(this.renderer, pakete, this.handy ? 9 : 20, this.handy ? 700 : 1300);
+  }
+
+  // Die Menschen kommen kurz nach dem Start dazu, damit das Laden nicht länger dauert
+  async ladeLeute() {
+    const a = Math.min(4, this.renderer.capabilities.getMaxAnisotropy()), hole = async (n) => { const r = await fetch('daten/' + n); if (!r.ok) throw new Error(n + ' fehlt'); return r.blob(); };
+    const [d, ...bilder] = await Promise.all([hole('leute.bin').then(entpacke), ...Array.from({ length: 15 }, (_, i) => hole(`leute/${i}.webp`).then(alsBild).then((b) => textur(b, { schaerfe: a })))]);
+    const l = new Leute(this, d, bilder, { zahl: this.handy ? 26 : 54 }); l.klang = (n, o, v) => this.klang?.(n, o, v); this.szene.add(l.gruppe); this.leute = l; return l;
   }
 
   groesse() {
@@ -87,11 +97,12 @@ export class Welt {
     const l = Math.hypot(v.x, v.z) || 1;
     const hoch = p.y - this.boden.hoehe(p.x, -p.z);
     this.kacheln.schritt({ x: p.x, y: -p.z, h: hoch }, { x: v.x / l, y: -v.z / l }, dt);
-    this.boden.schritt(p.x, -p.z); this.baeume.schritt(p); this.anbauten.schritt(p); this.fuhrpark.zeichne(k);
+    this.boden.schritt(p.x, -p.z); this.baeume.schritt(p); this.anbauten.schritt(p); this.fuhrpark.zeichne(k); this.leute?.zeichne(k);
     const r = this.renderer; r.info.reset(); this.sonnenschatten.schritt(p, { x: v.x / l, z: v.z / l }, p.y - hoch);
     for (const c of [this.fern, this.nah]) {
       c.position.copy(p); c.quaternion.copy(k.quaternion); c.fov = k.fov; c.aspect = this.seite; c.updateProjectionMatrix();
     }
+    werte.uPixel.value = 2 * Math.tan(k.fov * Math.PI / 360) / r.domElement.height;
     r.clear();
     r.render(this.szene, this.fern);
     r.clearDepth();
@@ -116,7 +127,10 @@ export class Welt {
 
   hoehe(x, z) { return this.boden.hoehe(x, -z); }
 
-  // Worauf steht etwas, das sich gerade auf der Höhe "jetzt" befindet? Gelände oder Brücke
-  untergrund(x, z, jetzt) { return Math.max(this.boden.hoehe(x, -z), this.bruecken.hoehe(x, -z, jetzt + .9)); }
+  // Worauf steht etwas, das sich gerade auf der Höhe "jetzt" befindet? Gelände, Brücke, Galerie oder Unterführung
+  untergrund(x, z, jetzt) {
+    const hohl = this.platz.boeden.hohl(x, -z, jetzt); if (hohl !== null) return hohl;
+    return Math.max(this.boden.hoehe(x, -z), this.bruecken.hoehe(x, -z, jetzt + .9), this.platz.boeden.hoehe(x, -z, jetzt + .9));
+  }
 }
 export { HOEHE0 };

@@ -22,7 +22,9 @@ const teile = {
   plan: $('plan'), grossePlan: $('karte'),
   tempo: (n) => { const t = String(n); if (tempoZahl.textContent !== t) tempoZahl.textContent = t; },
   schild: (strasse, teil) => { text(strassenSchild, strasse || ''); text(teilSchild, teil || ''); },
-  hinweis: (h) => { $('hinweis').hidden = !h; },
+  hinweis: (h) => { $('hinweis').hidden = !h; if (h) { const t = $('hinweis').lastElementChild; if (t.textContent !== h) t.textContent = h; } },
+  leben: (n) => { const l = $('leben'); l.hidden = n >= 100; l.firstElementChild.style.width = n + '%'; l.toggleAttribute('data-wenig', n < 35); },
+  ohnmacht: (an) => { $('ohnmacht').classList.toggle('da', an); },
   wechsel: (imAuto) => { seite.toggleAttribute('data-auto', imAuto); if (imAuto && !merke.lies('gefahren')) { merke.schreibe('gefahren', 1); teile.melde(finger ? 'Links lenken, rechts Gas und Bremse' : 'W Gas, S Bremse, A und D lenken, Leertaste Handbremse', 5500); } },
   melde: (t, ms = 2600) => { const m = $('meldung'); m.textContent = t; m.classList.add('da'); clearTimeout(letzteMeldung); letzteMeldung = setTimeout(() => m.classList.remove('da'), ms); },
   zielGesetzt: (z, laenge) => { $('zielknoepfe').hidden = !z; $('zieltext').textContent = !z ? 'Tippe auf den Plan, um ein Ziel zu setzen.' : laenge ? `${z.name}: ${laenge < 950 ? Math.round(laenge / 10) * 10 + ' m' : (laenge / 1000).toFixed(1).replace('.', ',') + ' km'} auf der Straße` : z.name; },
@@ -72,7 +74,7 @@ try {
   const px = innerWidth * innerHeight, dichte = Math.min(schaerfe.max, Math.sqrt((handy ? 1.6e6 : 3.9e6) / px));
   welt = new Welt($('bild'), { handy, schaerfe: Math.max(1, Math.min(dichte, devicePixelRatio || 1)) * (devicePixelRatio < 1 ? devicePixelRatio : 1) });
   await welt.lade(fortschritt);
-  spiel = new Spiel(welt, eingabe, ton, teile); window.fulda = { welt, spiel, eingabe, ton };        // zum Ausprobieren in der Browser-Konsole
+  spiel = new Spiel(welt, eingabe, ton, teile); welt.ladeLeute().then((l) => { const o = spiel.ort; if (begonnen) l.fuelle(o.x, o.y); }).catch((e) => console.error('Menschen:', e)); window.fulda = { welt, spiel, eingabe, ton };        // zum Ausprobieren in der Browser-Konsole
   // Kommt eine neue Fassung der Seite, geht es am selben Ort weiter
   const hot = window.claude?.hot; hot?.snapshot?.(() => (begonnen ? { ...spiel.ort } : null));
   welt.zeichne(.016); setze('titel');

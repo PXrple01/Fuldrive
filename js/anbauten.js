@@ -28,10 +28,10 @@ void main(){
 const FRAGMENT = /* glsl */`
 in vec3 vWelt, vN, vP; flat in vec4 vMass, vFarbe, vMehr; flat in vec3 vNl, vWand;
 uniform sampler2D tSchild; uniform vec4 uStein, uHolz, uZiegel;
-vec3 stoff(vec4 s, vec2 q){ return texture(tBau, vec3(q / s.y, s.x)).rgb / .35; }
+vec2 QX, QY; vec3 stoff(vec4 s, vec2 q){ return textureGrad(tBau, vec3(q / s.y, s.x), QX / s.y, QY / s.y).rgb / .35; }
 void main(){
   int art = int(vFarbe.w + .5); vec3 N = normalize(vN), f = vFarbe.rgb, blick = normalize(vWelt - cameraPosition); float weit = distance(vWelt, cameraPosition), a = 1., glanz = 0., hoch = vWelt.y - vMehr.y;
-  bool vorn = abs(vNl.z) > .5, flach = abs(vNl.y) > .5; vec2 q = vorn ? vP.xy : flach ? vP.xz : vP.zy, h = vorn ? vMass.xy : flach ? vMass.xz : vMass.zy, fw = max(fwidth(q), vec2(1e-4)); float nah = smoothstep(.03, .006, max(fw.x, fw.y));
+  bool vorn = abs(vNl.z) > .5, flach = abs(vNl.y) > .5; vec2 q = vorn ? vP.xy : flach ? vP.xz : vP.zy, h = vorn ? vMass.xy : flach ? vMass.xz : vMass.zy, fw = max(fwidth(q), vec2(1e-4)); QX = dFdx(q); QY = dFdy(q); deckel(vWelt, N); float nah = smoothstep(.03, .006, max(fw.x, fw.y));
   if (art == ${STAEBE}) {                         // Geländer aus Stäben
     if (!flach) {
       float lang = vMass.x > vMass.z ? q.x : q.x, n = vMehr.x; vec2 p = q + h; a = max(streifen(p.y, fw.y, 2. * h.y - .045, 2. * h.y + .1), streifen(p.y, fw.y, .06, .09));
@@ -49,7 +49,7 @@ void main(){
   if (art == ${ROHR}) { float x = vP.x / vMass.x, z = vP.z / vMass.z; vec3 R = vec3(vWand.z, 0., -vWand.x); N = normalize(R * (vorn ? x : vNl.x) + vWand * (vorn ? sqrt(max(0., 1. - x * x * .85)) : z)); float sch = reihe((vP.y + vMass.y) / 2., fwidth(vP.y) / 2., 0., .02); f *= 1. - .35 * sch; }
   if ((art == ${SCHILD} || art == ${SCHRIFT}) && vorn && vNl.z > 0.) {
     float n = vMehr.x, spalte = mod(n, 4.), zeile = floor(n / 4.); vec2 p = vec2(.5 + q.x / h.x * .5 * vMehr.w, .5 - q.y / h.y * .5); vec4 t = texture(tSchild, (vec2(spalte, zeile) + clamp(p, .002, .998)) * vec2(.25, 1. / 32.));
-    if (art == ${SCHRIFT}) { a = clamp((t.a - .5) / max(fwidth(t.a), .01) + .5, 0., 1.); if (a < .05) discard; f = t.rgb * t.rgb / max(t.a * t.a, .05); } else f = mix(f, t.rgb * t.rgb / max(t.a * t.a, .05), t.a) * (1. - .35 * (1. - streifen(q.x, fw.x, -h.x + .02, h.x - .02) * streifen(q.y, fw.y, -h.y + .02, h.y - .02)));
+    if (art == ${SCHRIFT}) { a = clamp((t.a - .5) / clamp(abs(dFdx(t.a)) + abs(dFdy(t.a)), .01, .6) + .5, 0., 1.); if (a < .05) discard; f = t.rgb * t.rgb / max(t.a * t.a, .05); } else f = mix(f, t.rgb * t.rgb / max(t.a * t.a, .05), t.a) * (1. - .35 * (1. - streifen(q.x, fw.x, -h.x + .02, h.x - .02) * streifen(q.y, fw.y, -h.y + .02, h.y - .02)));
     glanz = .05;
   } else if (art == ${SCHRIFT}) discard;
   vec2 m = vec2(vWelt.x, -vWelt.z) + vec2(vWand.x, -vWand.z) * 1.2, lk = lichtkarte(m); float s0 = sonnig(vWelt, N, smoothstep(-.7, .7, hoch - lk.x)), s = max(dot(N, uSonne), 0.) * s0, himmel = mix(lk.y, 1., clamp(hoch / 16., 0., 1.));

@@ -38,7 +38,7 @@ void main(){
   float u = vB.x, v = vB.y, H = vB.w, fu = fwidth(u), fv = fwidth(v), a;
   vec3 k;
   if (vB.z > 1.5) {                               // Fachwerk der Eisenbahnbrücke
-    float f = fract(u / 6.) * 2., d = abs(f - 1.) * H, fd = fwidth(vB.y) + fwidth(u) * H / 3.;
+    float f = fract(u / 6.) * 2., d = abs(f - 1.) * H, fd = fv + fu * H / 3.;
     a = max(streifen(d - v, fd, -.16, .16), max(streifen(v, fv, 0., .35), streifen(v, fv, H - .35, H)));
     a = max(a, reihe(u / 6. + .02, fu / 6., 0., .04));
     k = vec3(.20, .23, .22);

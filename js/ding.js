@@ -29,24 +29,28 @@ flat in vec4 vTon;
 #endif
 uniform sampler2D tBild; uniform float uBoden;
 void main(){
-  vec3 G = normalize(vN) * (gl_FrontFacing ? 1. : -1.), N = G, blick = normalize(vWelt - cameraPosition); float weit = distance(vWelt, cameraPosition), a = 1.;
+  vec3 G = normalize(vN) * (gl_FrontFacing ? 1. : -1.), N = G, blick = normalize(vWelt - cameraPosition); float weit = distance(vWelt, cameraPosition), a = 1.; deckel(vWelt, G);
+  vec3 lx = dFdx(vL), ly = dFdy(vL), lw = fwidth(vLn); vec2 ux = dFdx(vUV), uy = dFdy(vUV);          // Unterschiede zum Nachbarpunkt immer vor jeder Verzweigung holen
   vec3 f = vFarbe.rgb * vFarbe.rgb; float glanz = vFarbe.a, leucht = 0.; int art = int(vStoff.z + .5);
 #ifdef USE_INSTANCING
   if (art == 3) f = vTon.rgb * vTon.rgb * (f / .25);                                 // Farbe kommt vom einzelnen Stück
 #endif
   if (vStoff.x > .5) {                                                               // echte Oberfläche (Putz, Stein, Holz …)
-    vec3 b = abs(vLn), t, r; float m = vStoff.y * .1; vec2 uv; vec3 T, B;
-    if (b.y > b.x && b.y > b.z) { uv = vL.xz; T = vec3(1., 0., 0.); B = vec3(0., 0., -1.); } else if (b.x > b.z) { uv = vL.zy; T = vec3(0., 0., 1.); B = vec3(0., 1., 0.); } else { uv = vL.xy; T = vec3(1., 0., 0.); B = vec3(0., 1., 0.); }
-    vec2 gx = dFdx(uv) / m, gy = dFdy(uv) / m; if (vStoff.x > 100.) { t = textureGrad(tStoff, vec3(uv / m, vStoff.x - 101.), gx, gy).rgb / .35; r = textureGrad(tRelief, vec3(uv / m, vStoff.x - 101.), gx, gy).rgb; } else { t = textureGrad(tBau, vec3(uv / m, vStoff.x - 1.), gx, gy).rgb / .35; r = textureGrad(tBauRelief, vec3(uv / m, vStoff.x - 1.), gx, gy).rgb; } f *= t;
+    vec3 b = abs(vLn), t, r; float m = vStoff.y * .1; vec2 uv, gx, gy; vec3 T, B; bool eben = dot(lw, vec3(1.)) < 1e-3;
+    if (eben && b.y < .7) { T = normalize(vec3(vLn.z, 0., -vLn.x)); B = vec3(0., 1., 0.); uv = vec2(dot(vL, T), vL.y); gx = vec2(dot(lx, T), lx.y); gy = vec2(dot(ly, T), ly.y); }
+    else if (b.y > b.x && b.y > b.z) { uv = vL.xz; gx = lx.xz; gy = ly.xz; T = vec3(1., 0., 0.); B = vec3(0., 0., -1.); } else if (b.x > b.z) { uv = vL.zy; gx = lx.zy; gy = ly.zy; T = vec3(0., 0., 1.); B = vec3(0., 1., 0.); } else { uv = vL.xy; gx = lx.xy; gy = ly.xy; T = vec3(1., 0., 0.); B = vec3(0., 1., 0.); }
+    vec2 uvw = abs(gx) + abs(gy); gx /= m; gy /= m; if (vStoff.x > 100.) { t = textureGrad(tStoff, vec3(uv / m, vStoff.x - 101.), gx, gy).rgb / .35; r = textureGrad(tRelief, vec3(uv / m, vStoff.x - 101.), gx, gy).rgb; } else { t = textureGrad(tBau, vec3(uv / m, vStoff.x - 1.), gx, gy).rgb / .35; r = textureGrad(tBauRelief, vec3(uv / m, vStoff.x - 1.), gx, gy).rgb; } f *= t;
     N = normalize(G + (T * (r.x * 2. - 1.) + B * (r.y * 2. - 1.)) * .7 * smoothstep(90., 15., weit)); f *= mix(1., r.z, .5);
+    if (art == 7) { vec2 g = vec2(1., .62) * vStoff.w * .1, q = uv / g; q.x += .5 * mod(floor(q.y), 2.); vec2 w = uvw / g; f *= (.93 + .14 * zufall(floor(q) + 7.)) * (1. - .62 * clamp(reihe(q.x, w.x, 0., .012 / g.x) + reihe(q.y, w.y, 0., .012 / g.y), 0., 1.)); }        // Steinplatten mit schmalen Fugen
   } else f *= .92 + .16 * texture(tRauschen, (vL.xy + vL.zx) * .37).a;               // etwas Staub und Wetter
-  if (art == 1 || art == 2) { vec4 t = texture(tBild, vUV); f = mix(f, t.rgb * t.rgb, t.a); if (art == 2) { leucht = vStoff.w / 255. * 2.; } }   // Bild; 2 = leuchtet von selbst
+  if (art == 1 || art == 2) { vec4 t = textureGrad(tBild, vUV, ux, uy); f = mix(f, t.rgb * t.rgb, t.a); if (art == 2) { leucht = vStoff.w / 255. * 2.; } }   // Bild; 2 = leuchtet von selbst
+  else if (art == 6) { if (textureGrad(tBild, vUV, ux, uy).a < .5) discard; }                    // ausgeschnittene Buchstaben
   else if (art == 4) {                                                               // Gitter aus Stäben: uv in Metern, Stoff.w = Abstand in cm
-    float d = vStoff.w * .01, w = fwidth(vUV.x) / d; a = reihe(vUV.x / d, w, 0., .16); if (a < .05) discard;
+    float d = vStoff.w * .01, w = (abs(ux.x) + abs(uy.x)) / d; a = reihe(vUV.x / d, w, 0., .16); if (a < .05) discard;
   } else if (art == 5) leucht = vStoff.w / 255.;
   vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z)); float hoch = vWelt.y - uBoden, s0 = sonnig(vWelt, G, 1. - smoothstep(-.5, .5, lk.x - 2.)), s = max(dot(N, uSonne), 0.) * s0, glas = glasdach(vWelt);
   if (art == 4) s = max(s, .5 * s0);
-  vec3 l = SONNENLICHT * s + (HIMMELSLICHT * (.55 + .45 * N.y + .2) + vec3(.165, .150, .125) * (.55 - .3 * N.y)) * (.35 + .65 * lk.y) + vec3(.30, .30, .27) * glas * (.55 + .45 * N.y);
+  vec3 l = SONNENLICHT * s + (HIMMELSLICHT * (.95 + (N.y > 0. ? .35 : .65) * N.y) + vec3(.165, .150, .125) * (1. - .55 * max(N.y, 0.))) * (.35 + .65 * lk.y) + vec3(.30, .30, .27) * glas * (.55 + .45 * N.y);
   vec3 c = f * l, h = normalize(uSonne - blick); float fr = pow(1. - max(dot(-blick, N), 0.), 4.);
   vec3 um = mix(vec3(.10, .095, .09), himmelsfarbe(reflect(blick, N)), smoothstep(-.25, .25, reflect(blick, N).y)) * mix(1., .55, glas);
   c += glanz * (SONNENLICHT * s0 * pow(max(dot(N, h), 0.), 60.) * .9 + um * (.10 + .75 * fr));
@@ -66,7 +70,7 @@ export class Ding {
   /** Farbe und Oberfläche für alles, was danach gebaut wird. stoff: Name einer Material-Schicht, leucht 0–1 */
   farbe(h, { glanz = .12, stoff = null, mass = 0, art = 0, leucht = 0, k = 1 } = {}) {
     const lage = stoff ? this.lagen.lagen.indexOf(stoff) : -1, erste = this.lagen ? this.lagen.lagen.indexOf('putz') : 0;
-    this.jf = [...hell(h, k), Math.round(glanz * 255)]; this.js = [lage < 0 ? 0 : lage >= erste ? lage - erste + 1 : lage + 101, Math.round((mass || (lage < 0 ? 1 : this.lagen.schichten[lage][0])) * 10), art, Math.round(art === 4 ? leucht : leucht * 255)]; return this;
+    this.jf = [...hell(h, k), Math.round(glanz * 255)]; this.js = [lage < 0 ? 0 : lage >= erste ? lage - erste + 1 : lage + 101, Math.round((mass || (lage < 0 ? 1 : this.lagen.schichten[lage][0])) * 10), art, Math.round(art === 4 || art === 7 ? leucht : leucht * 255)]; return this;
   }
   /** alles in tu() wird mit dieser Matrix verschoben und gedreht */
   mit(m, tu) { const alt = this.m; this.m = alt ? alt.clone().multiply(m) : m; tu(); this.m = alt; return this; }

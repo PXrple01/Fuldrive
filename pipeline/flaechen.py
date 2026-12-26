@@ -16,7 +16,7 @@ from gebiet import *
 from bodenbild import ausschnitt
 from material import M, NAMEN
 from osm import FAHRBAR, alles, um
-import json, verkehr, zob
+import json, verkehr, zob, belagfelder
 
 BLOCK, KACHEL, UEBER = 400, 100, 22                  # Rechenblock, Kachel und Überstand, damit an den Rändern alles zusammenpasst
 G = .01                                              # Genauigkeit 1 cm
@@ -217,7 +217,7 @@ def lade():
     fl = [(shapely.make_valid(g), a) for g, a in pickle.load(open(ROH / "alkis" / "Flurstueck.pkl", "rb")).values()]; D["flur"] = [pol(g) for g, _ in fl]; D["flur_baum"] = STRtree(D["flur"])
     r = shapely.minimum_rotated_rectangle(D["haus"]); c = [np.array(q.exterior.coords) if q.geom_type == "Polygon" else np.zeros((5, 2)) for q in r]; e = [q[1] - q[0] if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])) else q[2] - q[1] for q in c]; D["haus_ri"] = np.degrees(np.arctan2([q[1] for q in e], [q[0] for q in e]))
     import mauern
-    mw = pickle.load(open(ZWISCHEN / "mauern.pkl", "rb")); D["mauer"] = [shapely.make_valid(LineString(w["xy"]).buffer(mauern.DICKE, cap_style="flat", join_style="mitre", mitre_limit=2)) for w in mw]; D["mauer_baum"] = STRtree(D["mauer"])
+    mw = pickle.load(open(ZWISCHEN / "mauern.pkl", "rb")); D["mauer"] = [shapely.make_valid(LineString(w["xy"]).buffer(mauern.DICKE, cap_style="flat", join_style="mitre", mitre_limit=2)) for w in mw]; D["mauer_baum"] = STRtree(D["mauer"]); D["mauer_fest"] = ["art" in w for w in mw]          # fest: Wände unter der Galerie am Bahnhof, die gelten auch innerhalb von Gebäudeumrissen
     D["rampe"], D["rampe_seg"] = rampen(D); D["rampe_baum"] = STRtree(D["rampe"])
     print("geladen: %d Fahrbahnen, %d Wege, %d Flächen, %d Absenkungen, %.0f s" % (len(bahn), len(wege), len(F), len(ab), time.time() - t0), flush=True)
     return D
@@ -335,7 +335,7 @@ def rechne(a):
     bord_aussen = pol(ohne(fahr.buffer(.15, join_style="mitre", mitre_limit=2), fahr)); innerorts = [D["bahn"][k] for k in haupt if D["stadt"][k]]; neben = dazu_(un([schnitt(gehflaeche, fahr.buffer(2.5)), geh_osm, inseln]).buffer(.4), un(innerorts).buffer(.3) if innerorts else Polygon())
     bord = pol(schnitt(bord_aussen, neben)); rinne = pol(schnitt(ohne(fahr, fahr.buffer(-.30, join_style="mitre", mitre_limit=2)), bord.buffer(.5)))
     # Fahrbahn je Straße (eigene Farbe, eigener Belag)
-    k = D["mauer_baum"].query(B); mauer = pol(ohne(un([D["mauer"][i] for i in k]), haus)) if len(k) else Polygon(); dazu(mauer, M["beton"], "mauer")
+    k = D["mauer_baum"].query(B); mauer = pol(dazu_(ohne(un([D["mauer"][i] for i in k if not D["mauer_fest"][i]]), haus), un([D["mauer"][i] for i in k if D["mauer_fest"][i]]))) if len(k) else Polygon(); dazu(mauer, M["beton"], "mauer")
     if B.intersects(zob.BEREICH): S += [q for q in ZOB if q[0].intersects(B)]
     for g, mat, rang, art, t in insel: dazu(pol(ohne(g, bord_aussen)), mat or M["pflaster"], "insel")
     dazu(bord, M["bord"], "bord"); dazu(rinne, M["rinne"], "rinne", tief=1)
@@ -372,7 +372,7 @@ def rechne(a):
         if "gewässer" in n.lower(): continue
         gg = pol(schnitt(g, gruen)); dazu(gg, mg, "garten"); art = "bahnhof" if n == "Bahnverkehr" else "gewerbe" if n.startswith("Industrie") else "hof"
         dazu(pol(ohne(g, gruen)), {"bahnhof": M["schotter"], "gewerbe": M["asphalt"]}.get(art, M["pflaster"]) if n != "Weg" else M["split"] if b is None else M["pflaster"], art)
-    dazu(B, M["wiese"], "rest")
+    dazu(B, M["wiese"], "rest"); S = belagfelder.anwenden(S, B)
     return S, dict(haus=haus, fahr=fahr, bord=bord, t=time.time() - t0, innen=innen, B=B, strasse=strasse, inseln=inseln)
 
 

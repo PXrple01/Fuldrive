@@ -167,7 +167,7 @@ void malen(vec3 p){
 }
 
 void main(){
-  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt), p = vP; if (!gl_FrontFacing) n = -n; laengs = p.x > 0. ? -p.z : p.z;
+  vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt), p = vP; deckel(vWelt, n); if (!gl_FrontFacing) n = -n; laengs = p.x > 0. ? -p.z : p.z;
   k = vFarbe; leucht = vec3(0.); glanz = 1.; glas = 0.; chrom = 0.; int t = int(vTeil + .5);
   if (t == 20 || t == 26 || t == 27) for (int i = 0; i < 2; i++) { float z = i == 0 ? uMasse.x : uMasse.y; if (i == 0 && uKasten.z == 2.) continue; if (length(vec2(p.z - z, p.y - uMasse.z)) < uMasse.z + .058 && abs(p.x) > .75) discard; }
   if (t == 20 || t >= 26) malen(p);

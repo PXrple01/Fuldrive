@@ -18,7 +18,7 @@ uniform vec4 uMauer[5]; uniform vec3 uFarbe[5];
 void main(){
   vec3 N = normalize(vN); vec4 s = uMauer[vArt]; vec2 m = vec2(vWelt.x, -vWelt.z); bool flach = abs(N.y) > .5;
   float v = vWelt.y, hoch = v - vI.y, weit = distance(vWelt, cameraPosition);
-  vec2 q = vec2(vI.x, flach ? dot(m, vec2(.31, .95)) * .4 : v), uv = q / s.y + vSaat * 7.3, gx = dFdx(uv), gy = dFdy(uv);
+  vec2 q = vec2(vI.x, flach ? dot(m, vec2(.31, .95)) * .4 : v), uv = q / s.y + vSaat * 7.3, gx = dFdx(uv), gy = dFdy(uv); float fu = fwidth(vI.x), fv = fwidth(v);
   vec3 t, r;
   if (s.x < 0.) { t = textureGrad(tStoff, vec3(uv, -s.x - 1.), gx, gy).rgb; r = textureGrad(tRelief, vec3(uv, -s.x - 1.), gx, gy).rgb; }
   else { t = textureGrad(tBau, vec3(uv, s.x), gx, gy).rgb; r = textureGrad(tBauRelief, vec3(uv, s.x), gx, gy).rgb; }
@@ -29,7 +29,7 @@ void main(){
   if (!flach) {
     c *= 1. + laufer * .35 * smoothstep(0., 1.5, vI.z - vI.y);                       // Wasserläufer von oben nach unten
     c = mix(c, c * vec3(.62, .70, .50), smoothstep(.55, 0., hoch) * .55 * smoothstep(.3, .7, texture(tRauschen, m * .31).a));      // Moos am Fuß
-    if (vArt == 0) { float fu = fwidth(vI.x), fv = fwidth(v); c *= 1. - .55 * reihe(vI.x / 5., fu / 5., 0., .004) - .16 * reihe(vI.x / 1.25, fu / 1.25, 0., .010) - .16 * reihe((vI.z - v) / 1.3, fv / 1.3, .985, 1.); }  // Fugen und Schalungsbretter
+    if (vArt == 0) { c *= 1. - .55 * reihe(vI.x / 5., fu / 5., 0., .004) - .16 * reihe(vI.x / 1.25, fu / 1.25, 0., .010) - .16 * reihe((vI.z - v) / 1.3, fv / 1.3, .985, 1.); }  // Fugen und Schalungsbretter
   }
   float ao = mix(1., r.z, .75 * smoothstep(90., 20., weit)), staerke = s.z * smoothstep(110., 20., weit); vec3 rn = r * 2. - 1.;
   vec3 quer = flach ? vec3(1., 0., 0.) : vec3(N.z, 0., -N.x), n = normalize(N + (quer * rn.x + (flach ? vec3(0., 0., -1.) : vec3(0., 1., 0.)) * rn.y) * staerke * .8);
@@ -86,6 +86,7 @@ export function baueMauern(daten, stoffe) {
   for (let w = 0; w < zahl.length; w++) {
     const z = zahl[w], P = [], sorte = art[w], saat = (w * 7919 % 997) / 997; let x = anfang[w * 2], y = anfang[w * 2 + 1];
     for (let k = 0; k < z; k++, p++) { x += xy[p]; y += xy[p + n]; P.push({ x: x / 100, y: y / 100, o: oben[p] / 100, u: unten[p] / 100, g: gelaender[p] }); }
+    if (sorte === 8) continue;                    // Läden unter der Galerie am Bahnhof: das sind normale Hauswände (vorplatz.js)
     const s = Math.floor(P[0].x / BLOCK) + '_' + Math.floor(P[0].y / BLOCK); if (!bloecke.has(s)) bloecke.set(s, [new Netz(), new Netz()]); const [N, G] = bloecke.get(s);
     // Gehrung an den Ecken, passend zum ausgesparten Streifen im Boden
     let u = 0; P.forEach((q, k) => {

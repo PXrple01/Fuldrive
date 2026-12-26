@@ -107,3 +107,12 @@ dl { margin: 0; } dt { margin-bottom: 6px; font-weight: 700; font-size: 19px; } 
 @media (max-width: 760px) { body:not([data-finger]) #plan { width: 140px; height: 140px; } body:not([data-finger]) #schilder { left: calc(var(--rand) + 156px); } #schilder .strasse { font-size: 17px; } #tempo { width: 98px; height: 98px; } #tempo b { font-size: 34px; } }
 @media (max-height: 520px) { #titel { grid-template-rows: auto; grid-template-columns: auto 1fr; gap: 20px; align-content: center; } #menue { margin-top: 0; } .ortsschild span { font-size: 46px; } .tafel { width: 220px; } #menue p { font-size: 16px; } #menue { padding: 14px 16px; } #los { min-height: 46px; } #lade { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Gesundheit und Ohnmacht */
+#leben { left: calc(var(--rand) + 18px); bottom: calc(var(--unten) - 14px); width: 160px; height: 8px; border-radius: 5px; background: rgb(27 26 23 / .6); box-shadow: 0 0 0 2px #fff; overflow: hidden; }
+#leben i { display: block; height: 100%; background: #4fae3b; transition: width .2s; }
+#leben[data-wenig] i { background: var(--rot); }
+#ohnmacht { inset: 0; display: grid; place-content: center; text-align: center; color: #fff; background: rgb(20 8 8 / .82); opacity: 0; pointer-events: none; transition: opacity .9s .5s; }
+#ohnmacht.da { opacity: 1; }
+#ohnmacht p { margin: 0; font: 700 clamp(28px, 5vw, 54px)/1.1 var(--schrift); }
+#ohnmacht small { font: 400 18px/1.4 var(--schrift); opacity: .8; }

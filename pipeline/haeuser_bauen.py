@@ -196,6 +196,11 @@ def ueberstand(ring, N):
 SONNE = np.array([np.sin(np.radians(125.25)) * np.cos(np.radians(42)), np.cos(np.radians(125.25)) * np.cos(np.radians(42)), np.sin(np.radians(42))])
 # Dachbeläge, Nummern wie in web/js/haeuser.js
 GLATT, KIES, BITUMEN, GRUEN, BLECH, ZIEGEL, ZIEGEL_NEU, ZIEGEL_GRAU, BIBER, SCHIEFER, RUNDSCHIEFER, GLAS, KUPFER = range(13)
+# Von Hand nachgebaut (handwand.py, wahrzeichen.js): Gesimse und Dachaufbauten kommen von dort
+VERSENKT = {"oNuS"}                               # Galerie an der Bank, das baut web/js/vorplatz.js
+HANDHAUS = {"oNuM", "oNuH", "oMZY", "oMPa", "oMPb", "oMP9", "oNrC", "oNus"}
+# Dächer wichtiger Gebäude, Farbe und Belag nach Fotos (Bank, weißes Haus und Bürohaus am Busbahnhof)
+DACH_FEST = {"oNuM": ((84, 84, 88), SCHIEFER), "oNuH": ((84, 84, 88), SCHIEFER), "oN25": ((82, 72, 68), SCHIEFER), "oN7Q": ((112, 62, 48), BIBER), "oN7l": ((104, 70, 58), BIBER)}
 licht = lambda N: 1.22 * max(float(N @ SONNE), 0) + 0.24          # so viel Licht fällt auf eine Fläche mit dieser Richtung
 
 
@@ -443,7 +448,7 @@ def lade_grundlagen():
     dom = np.load(ZWISCHEN / "dom1.npy").astype(np.float32)
     dachsonne = (schattenhoehe(dom, 125.25, 42, 70) <= dom + 0.8)[RAND:-RAND, RAND:-RAND]
     haeuser = pickle.load(open(ZWISCHEN / "haeuser.pkl", "rb"))
-    boden = Karte(np.load(ZWISCHEN / "gelaende.npy"), 1)
+    boden = Karte(np.load(ZWISCHEN / ("gelaende_roh.npy" if (ZWISCHEN / "gelaende_roh.npy").exists() else "gelaende.npy")), 1)   # ohne den Graben am Bahnhof (vorplatz.py), sonst rutschen die Wandfüße der Bank nach unten
     tore, weg_damit = finde_durchfahrten()
     dach = dachkarte([h for h in haeuser if h["art"] != UEBERDACHUNG])
     osm_geb, laeden = lies_osm()
@@ -577,7 +582,7 @@ def baue(nummern):
         ursprung = np.array([LINKS + (bx + 0.5) * BLOCK, UNTEN + (by + 0.5) * BLOCK, Z0])
         beide = bloecke[bx, by]
 
-        versenkt = "Busbahnhof" in (h["name"] or "")     # das Glasdach baut web/js/zob.js; die alte Platte verschwindet tief unter der Erde (die Nummern der Wände bleiben gleich)
+        versenkt = "Busbahnhof" in (h["name"] or "") or h["id"][-4:] in VERSENKT     # das Glasdach baut web/js/zob.js; die alte Platte verschwindet tief unter der Erde (die Nummern der Wände bleiben gleich)
 
         def fuege(punkte, dreiecke, eintrag, teil="haupt"):
             ziel = beide[teil]
@@ -713,7 +718,7 @@ def baue(nummern):
                 N = -N
             if N[2] < 0.03:
                 continue
-            ring, traufen = ueberstand(ring, N)
+            ring, traufen = (ring, []) if h["id"][-4:] in HANDHAUS else ueberstand(ring, N)
             ringe = [ring] + loecher
             p = np.concatenate(ringe)
             t = earcut.triangulate_float64(p[:, :2], np.cumsum([len(x) for x in ringe]).astype(np.uint32)).reshape(-1, 3)
@@ -728,8 +733,10 @@ def baue(nummern):
             fertig.append((ring, traufen, N, p, t, *dachfarbe(p, t, zufall)))
         alt = np.hypot(mitte[0] - ALT_MITTE[0], mitte[1] - ALT_MITTE[1]) < ALT_RADIUS
         albedo = dachalbedo([(N, float(np.abs(newell(ring)[2])), f, so) for ring, _, N, _, _, f, so in fertig]) if fertig else ()
+        fest = next((v for k, v in DACH_FEST.items() if h["id"].endswith(k)), None)
         for (ring, traufen, N, p, t, _, _), farbe in zip(fertig, albedo):
-            stoff = dachstoff(np.degrees(np.arccos(min(1, N[2]))), farbe, h, alt, saat)
+            if fest: farbe = np.array(fest[0], float)
+            stoff = fest[1] if fest and N[2] < .995 else dachstoff(np.degrees(np.arccos(min(1, N[2]))), farbe, h, alt, saat)
             stat["Dach " + "GLATT KIES BITUMEN GRUEN BLECH ZIEGEL ZIEGEL_NEU ZIEGEL_GRAU BIBER SCHIEFER RUNDSCHIEFER GLAS KUPFER".split()[stoff]] += 1
             farbe = farbe.round().astype(int)
             # Traufrichtung = waagerechte Richtung in der Dachfläche
@@ -771,7 +778,7 @@ def baue(nummern):
                     fuege(np.concatenate(pts), dre, [0] * 9 + [SAUM, 0, 0, 0, 0, r[0] | r[1] << 8, r[2] | (saat & 255) << 8, 0, 0, 0, 0], "saum")
                     stat["Traufkanten"] += len(pts) // 2
 
-        if nr in aufbauten and h["art"] != UEBERDACHUNG and not haube and not any(n in (h["name"] or "") for n in ("Dom und", "Stadtpfarrkirche", "Michaelskirche")): setze_aufbauten(aufbauten[nr], h, fuege, gauben, ursprung, dachstil, wand, saat, nr); stat["Aufbauten"] += len(aufbauten[nr])
+        if nr in aufbauten and h["art"] != UEBERDACHUNG and not haube and h["id"][-4:] not in HANDHAUS and not any(n in (h["name"] or "") for n in ("Dom und", "Stadtpfarrkirche", "Michaelskirche")): setze_aufbauten(aufbauten[nr], h, fuege, gauben, ursprung, dachstil, wand, saat, nr); stat["Aufbauten"] += len(aufbauten[nr])
     return dict(bloecke), liste, dict(stat), gauben
 
 
@@ -789,6 +796,13 @@ def main():
             bloecke |= b; liste += l; gauben += g
             for k, v in s.items():
                 stat[k] += v
+    # Wände ohne Haus: die Läden unter der Galerie am Bahnhof. Sie bekommen Nummern ganz am Ende, damit alle anderen gleich bleiben
+    import vorplatz
+    for name, a, b_, z, hoch in vorplatz.waende(boden):
+        bx, by = int((a[0] - LINKS) // BLOCK), int((a[1] - UNTEN) // BLOCK); b = bloecke[bx, by]; ursprung = np.array([LINKS + (bx + 0.5) * BLOCK, UNTEN + (by + 0.5) * BLOCK, Z0]); r = b_ - a; breit = float(np.hypot(*r)); r /= breit; N = np.array([r[1], -r[0]])
+        p = np.array([[*a, z - .3], [*b_, z - .3], [*b_, z + hoch], [*a, z + hoch]]); q = np.round((p - ursprung) * MASS).astype(int); o = np.round((np.array([*a, z]) - ursprung) * MASS).astype(int); w = int(round((np.arctan2(N[1], N[0]) % (2 * np.pi)) / (2 * np.pi) * 65536)) % 65536; cm = lambda v: int(round(v * 100))
+        gauben.append(dict(id=name, typ=BUERO, x=float(a[0]), y=float(a[1]), z=float(z), nx=float(N[0]), ny=float(N[1]), b=breit, t=float(hoch), h=float(hoch), l=float(hoch), r=float(hoch), f=0.0, verdeckt=0.0, weg=5.0, haus=0, steil=0.0, stock=0, offen=0, dach_nur=False, nb=[]))
+        for k, v in dict(xyz=q.astype(np.int16), zahl=4, idx=np.array([0, 1, 2, 0, 2, 3], np.uint16), dreiecke=2, tab=[o[0] & 65535, o[1] & 65535, o[2] & 65535, w, cm(breit), cm(hoch), cm(hoch), cm(hoch), 0, BUERO, 0, 0, 0, 0, 0, 0, 0, 0, 1, len(gauben) - b["gvon"]]).items(): b["haupt"][k].append(v)
     # Blöcke hintereinander schreiben
     for (bx, by), b in sorted(bloecke.items()):
         haupt = int(sum(len(i) for i in b["haupt"]["idx"])); teile = []

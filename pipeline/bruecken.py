@@ -304,6 +304,7 @@ def main():
         if 0.7 < frei < 40 and gut > 0.35:
             erste.append(dict(achse=achse, flaeche=flaeche, art=art, q=q, h=h, li=li, re=re, frei=frei))
     dgm = rampen(erste, achsen, baum, dgm, dom)
+    import vorplatz; np.save(ZWISCHEN / "gelaende_roh.npy", dgm); dgm = vorplatz.graben(dgm).astype(dgm.dtype)      # Bahnhofsvorplatz: untere Ebene unter der Galerie
     np.save(ZWISCHEN / "gelaende.npy", dgm)
 
     aus, maske, belegt, bilder = [], np.zeros(dgm.shape, np.uint8), [], []
