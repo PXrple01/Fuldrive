@@ -1,39 +1,42 @@
-// Gelände, Umland und das scharfe Luftbild, das in Kacheln rund um den Spieler nachgeladen wird.
+// Der Boden. In der Nähe besteht er aus echten Flächen mit scharfen Materialien und Bordsteinkanten (gebaut in bodenarbeiter.js),
+// in der Ferne aus dem Geländenetz mit einer gemalten Karte derselben Flächen.
 import * as THREE from '../bibliothek/three.module.min.js';
 import { material, werte, HOEHE0, KARTE } from './gemeinsam.js';
 
+export const NAH_REICHT = 200;                    // bis hier reicht die Nah-Runde (siehe welt.js)
+
+const WASSER = /* glsl */`
+vec3 wasserfarbe(vec3 grund, vec2 m, vec3 welt){
+  vec2 w1 = texture(tRauschen, m * .06 + uZeit * vec2(.010, .006)).ga - .5, w2 = texture(tRauschen, m * .17 - uZeit * vec2(.012, -.009)).ag - .5, w3 = texture(tRauschen, m * .61 + uZeit * vec2(.03, -.02)).ga - .5;
+  vec3 n = normalize(vec3((w1.x + w2.x) * .22 + w3.x * .10, 1., (w1.y + w2.y) * .22 + w3.y * .10));
+  vec3 v = normalize(welt - cameraPosition), r = reflect(v, n); r.y = abs(r.y);
+  float f = .03 + .97 * pow(1. - max(dot(-v, n), 0.), 5.);
+  vec3 spiegel = mix(vec3(.055, .075, .045), himmelsfarbe(r), smoothstep(.10, .42, r.y));      // flach am Ufer spiegeln sich Bäume, oben der Himmel
+  return mix(grund * .5 + vec3(.010, .020, .014), spiegel, clamp(f, 0., .75)) + SONNENLICHT * pow(max(dot(r, uSonne), 0.), 400.) * .8;
+}`;
+
+// ---------- Ferne: Geländenetz mit gemalter Karte ----------
 const VERTEX = /* glsl */`
-out vec3 vWelt;
-void main(){ vec4 w = modelMatrix * vec4(position, 1.); vWelt = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+in vec3 richtung;
+out vec3 vWelt, vN;
+out float vTiefe;
+void main(){ vec4 w = modelMatrix * vec4(position, 1.); vWelt = w.xyz; vN = richtung; gl_Position = projectionMatrix * viewMatrix * w; vTiefe = gl_Position.w; }`;
 
 const FRAGMENT = /* glsl */`
-in vec3 vWelt;
+in vec3 vWelt, vN;
+in float vTiefe;
+uniform sampler2D tNahDa;
 void main(){
   vec2 m = vec2(vWelt.x, -vWelt.z);
-  float weit = distance(vWelt, cameraPosition);
-  vec3 c = luftbild(m);
-  // Aus der Nähe reicht ein Luftbild nicht: Asphalt, Pflaster und Gras bekommen feine Struktur
-  vec2 mw = fwidth(m);
-  float breit = max(mw.x, mw.y);
-  float nah = 1. - smoothstep(.02, .30, breit);
-  vec3 art = texture(tArt, kartenUV(m)).rgb;      // rot = Pflaster, grün = Bewuchs, blau = Wasser
-  vec4 fein = texture(tRauschen, m * .9), grob = texture(tRauschen, m * .083 + .37), mittel = texture(tRauschen, m * .31 + .11);
-  if (nah > 0.) {
-    float asphalt = (fein.r - .5) * .55 + (mittel.r - .5) * .35;
-    float gras = (fein.g - .5) * .95 + (mittel.g - .5) * .75;
-    float stein = (texture(tRauschen, m * .5).b - .5) * .85 + (mittel.r - .5) * .3;
-    float d = mix(mix(asphalt, stein, art.r), gras, art.g);
-    c *= 1. + d * nah + (grob.a - .5) * .18 * nah;
-  }
-  if (art.b > .35) {                              // Wasser spiegelt den Himmel
-    vec2 w1 = texture(tRauschen, m * .06 + uZeit * vec2(.010, .006)).ga - .5, w2 = texture(tRauschen, m * .17 - uZeit * vec2(.012, -.009)).ag - .5;
-    vec3 n = normalize(vec3((w1.x + w2.x) * .22, 1., (w1.y + w2.y) * .22));
-    vec3 v = normalize(vWelt - cameraPosition), r = reflect(v, n); r.y = abs(r.y);
-    float f = .03 + .97 * pow(1. - max(dot(-v, n), 0.), 5.);
-    vec3 spiegel = mix(vec3(.055, .075, .045), himmelsfarbe(r), smoothstep(.10, .42, r.y));      // flach am Ufer spiegeln sich Bäume, oben der Himmel
-    vec3 wasser = mix(c * .60 + vec3(.008, .016, .012), spiegel, clamp(f, 0., .72));
-    c = mix(c, wasser, smoothstep(.35, .75, art.b));
-  }
+  if (vTiefe < ${NAH_REICHT}. && texelFetch(tNahDa, ivec2(floor((m - ECKE) / 100.)), 0).r > .5) discard;      // hier liegt schon der genaue Boden
+  vec3 c = bodenkarte(m);
+  float breit = max(fwidth(m.x), fwidth(m.y)), nah = 1. - smoothstep(.05, .5, breit);
+  c *= 1. + (texture(tRauschen, m * .083 + .37).a - .5) * .16 * (1. - .5 * nah) + (texture(tRauschen, m * .9).r - .5) * .3 * nah;
+  vec2 lk = lichtkarte(m);
+  vec3 N = normalize(vN);
+  float s = max(dot(N, uSonne), 0.) * smoothstep(1.4, .2, lk.x);
+  c *= SONNENLICHT * s + HIMMELSLICHT * (.48 + .52 * lk.y) * 1.3;
+  if (texture(tArt, kartenUV(m)).b > .5) c = wasserfarbe(c, m, vWelt);
   bild = ausgabe(dunst(c, vWelt));
 }`;
 
@@ -46,15 +49,78 @@ void main(){
   bild = ausgabe(dunst(c, vWelt));
 }`;
 
+// ---------- Nähe: echte Flächen mit Material ----------
+const VERTEX_NAH = /* glsl */`
+in vec3 normale;
+in vec4 info, farbe;
+flat out int vMat;
+flat out vec2 vDreh;
+flat out float vModus, vTief;
+out vec3 vFarbe, vWelt, vN;
+void main(){
+  vec4 w = modelMatrix * vec4(position, 1.); vWelt = w.xyz; vN = normale; vMat = int(info.x + .5); vModus = info.z; vTief = info.w; vFarbe = farbe.rgb;
+  float a = info.y * 3. * 0.017453293; vDreh = vec2(cos(a), sin(a));
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+const FRAGMENT_NAH = /* glsl */`
+flat in int vMat;
+flat in vec2 vDreh;
+flat in float vModus, vTief;
+in vec3 vFarbe, vWelt, vN;
+uniform vec4 uStoff[64];                          // je Bodenmaterial: Schicht, Größe, Relief, Glanz
+void main(){
+  vec4 s = uStoff[vMat];
+  vec2 m = vec2(vWelt.x, -vWelt.z), q; vec3 N = normalize(vN);
+  bool wand = abs(N.y) < .5;                      // senkrechte Seite eines Bordsteins
+  if (wand) q = vec2(dot(m, vec2(N.z, N.x)), vWelt.y); else q = vec2(dot(m, vDreh), dot(m, vec2(-vDreh.y, vDreh.x)));
+  bool lose = s.x >= 0. && uStoff[vMat].w < .065; // Rasen, Kies, Erde: ohne feste Fugen, darf gemischt werden
+  vec2 uv = q / s.y, gx = dFdx(uv), gy = dFdy(uv);
+  float schicht = s.x, weit = distance(vWelt, cameraPosition);
+  vec4 gr = texture(tRauschen, m * .021 + .37), mi = texture(tRauschen, m * .13 + .11);
+  vec3 t = textureGrad(tStoff, vec3(uv, schicht), gx, gy).rgb, r = textureGrad(tRelief, vec3(uv, schicht), gx, gy).rgb;
+  bool asphalt = schicht < 3.5;
+  if (lose || asphalt) {                          // zweite, verdrehte Lage gegen sichtbare Wiederholung
+    mat2 d = mat2(.788, .616, -.616, .788) * 1.13; vec2 u2 = d * uv + .43; float w = smoothstep(.38, .62, texture(tRauschen, m * .047 + .7).a);
+    t = mix(t, textureGrad(tStoff, vec3(u2, schicht), d * gx, d * gy).rgb, w); r = mix(r, textureGrad(tRelief, vec3(u2, schicht), d * gx, d * gy).rgb, w);
+  }
+  t /= .35;                                       // zurück zu "Vielfaches des Mittelwerts"
+  // Farbton: eigener Wert oder aus dem sehr weichen Farbfeld
+  vec3 f = vFarbe;
+  if (vModus > .5) f = texture(tFarben, vec3(kartenUV(m), vModus - 1.)).rgb;
+  f *= f;
+  // große, weiche Unterschiede: Flicken, ausgeblichene Stellen, Laufwege
+  float fleck = (gr.a - .5) * .22 + (mi.g - .5) * .12;
+  if (vModus > .5 && vModus < 1.5) { f *= 1. + (gr.g - .5) * .5 + (mi.a - .5) * .35; f = mix(f, f * vec3(1.12, 1.02, .78), smoothstep(.45, .8, mi.a) * .5); }
+  vec3 c = f * t * (1. + fleck);
+  vec2 lk = lichtkarte(m);
+  float ao = mix(1., r.z, .75 * smoothstep(60., 15., weit));
+  vec3 rn = r * 2. - 1.; float staerke = s.z * smoothstep(110., 20., weit);
+  vec3 n = N;
+  if (wand) n = normalize(N + (vec3(N.z, 0., -N.x) * rn.x + vec3(0., 1., 0.) * rn.y) * staerke * .6);
+  else { vec2 h = vDreh * rn.x + vec2(-vDreh.y, vDreh.x) * rn.y; n = normalize(N + vec3(h.x, 0., -h.y) * staerke); }
+  float sch = wand ? smoothstep(1.4, .2, lk.x) : smoothstep(1.4, .2, lk.x);
+  float so = max(dot(n, uSonne), 0.) * sch;
+  vec3 v = normalize(cameraPosition - vWelt), hv = normalize(v + uSonne);
+  float fr = .04 + .96 * pow(1. - max(dot(v, n), 0.), 5.);
+  vec3 l = SONNENLICHT * so + HIMMELSLICHT * 1.3 * (.48 + .52 * lk.y) * ao * (.6 + .4 * n.y);
+  if (wand) l += SONNENLICHT * .10 * sch;
+  c *= l;
+  c += (SONNENLICHT * so * pow(max(dot(n, hv), 0.), 38.) * .9 + himmelsfarbe(reflect(-v, n)) * fr * .45 * lk.y) * s.w * ao;
+  if (vMat == ${'WASSERNR'}) c = wasserfarbe(f * .5, m, vWelt);
+  bild = ausgabe(dunst(c, vWelt));
+}`;
+
 const FELD = 16;                                  // Kantenlänge der Suchfelder für die Höhenabfrage in Metern
 
 export class Boden {
   constructor(gelaende, umland) {
-    this.gruppe = new THREE.Group();
+    this.gruppe = new THREE.Group(); this.nah = new Map(); this.fertig = 0;
     const { meta, x, y, z, idx } = gelaende;
     for (const k of ['links', 'unten', 'breit', 'hoch']) if (meta[k] !== KARTE[k]) throw new Error('Kartengröße passt nicht zu den Daten: ' + k);
+    const da = this.da = new Uint8Array(KARTE.breit / 100 * KARTE.hoch / 100), td = this.daTextur = new THREE.DataTexture(da, KARTE.breit / 100, KARTE.hoch / 100, THREE.RedFormat); td.minFilter = td.magFilter = THREE.NearestFilter; td.unpackAlignment = 1; td.needsUpdate = true;
     const px = new Float32Array(x.length), py = new Float32Array(x.length), pz = new Float32Array(x.length), ecken = new Uint32Array(idx.length);
-    const mat = material(VERTEX, FRAGMENT);
+    const mat = material(VERTEX, WASSER + FRAGMENT, { uniforms: { tNahDa: { value: td } } });
     let p = 0, q = 0, ax = 0, ay = 0, az = 0, ai = 0;
     meta.bloecke.forEach((b, nr) => {
       const mx = (Math.floor(nr / meta.ny) + .5) * meta.block + meta.links, my = (nr % meta.ny + .5) * meta.block + meta.unten;
@@ -65,9 +131,8 @@ export class Boden {
       }
       for (let i = 0; i < b.indizes; i++) { ai = (ai + idx[q++]) << 16 >> 16; index[i] = ai; ecken[q - 1] = p0 + ai; }
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      g.setIndex(new THREE.BufferAttribute(index, 1));
-      g.computeBoundingSphere();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
+      g.computeVertexNormals(); g.setAttribute('richtung', g.getAttribute('normal')); g.deleteAttribute('normal'); g.computeBoundingSphere();
       const netz = new THREE.Mesh(g, mat);
       netz.position.set(mx, 0, -my); netz.updateMatrixWorld(); netz.matrixAutoUpdate = false;
       this.gruppe.add(netz);
@@ -83,10 +148,54 @@ export class Boden {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setIndex(new THREE.BufferAttribute(u.idx.slice(), 1));
-    const netz = new THREE.Mesh(g, material(VERTEX, FRAGMENT_WEIT));
+    const netz = new THREE.Mesh(g, material(VERTEX.replace('in vec3 richtung;', '').replace('vN = richtung;', 'vN = vec3(0., 1., 0.);'), FRAGMENT_WEIT));
     netz.frustumCulled = false;
     netz.layers.set(1);                           // nur in der Fern-Runde zeichnen
     this.gruppe.add(netz);
+  }
+
+  // Genauen Boden einschalten; stoffe = Inhalt von material.json, bloecke = Namen der vorhandenen Dateien
+  genau(stoffe, bloecke, umkreis = 205) {
+    this.umkreis = umkreis; this.stoffe = stoffe; this.vorhanden = new Set(bloecke);
+    const uStoff = Array.from({ length: 64 }, (_, i) => { const b = stoffe.boden[i], s = b && stoffe.schichten[b[0]]; return new THREE.Vector4(b ? b[0] : 0, s ? s[0] : 1, s ? s[1] : 0, s ? s[2] : 0); });
+    this.matNah = material(VERTEX_NAH, WASSER + FRAGMENT_NAH.replace('WASSERNR', String(stoffe.namen.indexOf('wasser'))), { uniforms: { uStoff: { value: uStoff } } });
+    this.arten = stoffe.boden.map((b) => b[1]);
+    this.arbeiter = Array.from({ length: Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)) }, () => {
+      const a = new Worker(new URL('./bodenarbeiter.js', import.meta.url), { type: 'module' });
+      a.postMessage({ tu: 'start', bord: stoffe.namen.indexOf('bord'), boden: stoffe.boden }); a.offen = 0;
+      a.onmessage = (e) => { a.offen--; this.angekommen(e.data); }; a.onerror = (e) => console.warn('Bodenarbeiter', e.message); return a;
+    });
+  }
+
+  // Jede Runde: fehlende Kacheln rund um die Kamera bestellen, weit entfernte wegwerfen
+  schritt(x, y) {
+    if (!this.arbeiter) return;
+    const u = this.umkreis, S = KARTE.breit / 100, Z = KARTE.hoch / 100, cx = (x - KARTE.links) / 100, cy = (y - KARTE.unten) / 100, w = [];
+    for (let j = Math.max(0, Math.floor(cy - u / 100)); j <= Math.min(Z - 1, Math.floor(cy + u / 100)); j++) for (let i = Math.max(0, Math.floor(cx - u / 100)); i <= Math.min(S - 1, Math.floor(cx + u / 100)); i++) {
+      const dx = Math.max(i - cx, 0, cx - i - 1) * 100, dy = Math.max(j - cy, 0, cy - j - 1) * 100, d = Math.hypot(dx, dy); if (d < u) w.push([d, i, j]);
+    }
+    w.sort((a, b) => a[0] - b[0]); this.fehlend = 0;
+    for (const [d, i, j] of w) {
+      const s = j * S + i; let k = this.nah.get(s); if (k) { k.d = d; if (!k.netz) this.fehlend++; continue; }
+      const bi = i >> 2, bj = j >> 2; if (!this.vorhanden.has(`b_${bi}_${bj}`)) continue;
+      const a = this.arbeiter[(bi * 3 + bj) % this.arbeiter.length]; this.fehlend++; if (a.offen >= 3) continue;      // derselbe Block geht immer an denselben Arbeiter
+      this.nah.set(s, k = { i, j, d, netz: null }); a.offen++; a.postMessage({ tu: 'kachel', schluessel: s, i: bi, j: bj, nr: (j & 3) * 4 + (i & 3), url: new URL(`../daten/boden/b_${bi}_${bj}.bin`, import.meta.url).href });
+    }
+    for (const [s, k] of this.nah) if (k.netz) {
+      const dx = Math.max(k.i - cx, 0, cx - k.i - 1) * 100, dy = Math.max(k.j - cy, 0, cy - k.j - 1) * 100;
+      if (Math.hypot(dx, dy) > u + 130) { this.gruppe.remove(k.netz); k.netz.geometry.dispose(); this.nah.delete(s); this.da[s] = 0; this.daTextur.needsUpdate = true; }
+    }
+  }
+
+  angekommen(d) {
+    const k = this.nah.get(d.schluessel); if (!k) return;
+    if (d.fehler) { console.warn('Boden', d.fehler); setTimeout(() => { if (!k.netz) this.nah.delete(d.schluessel); }, 4000); return; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(d.ort, 3)); g.setAttribute('normale', new THREE.BufferAttribute(d.nor, 4, true)); g.setAttribute('info', new THREE.BufferAttribute(d.info, 4)); g.setAttribute('farbe', new THREE.BufferAttribute(d.farbe, 4, true));
+    g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere();
+    const n = k.netz = new THREE.Mesh(g, this.matNah); n.position.set(k.i * 100 + KARTE.links, 0, -(k.j * 100 + KARTE.unten)); n.updateMatrixWorld(); n.matrixAutoUpdate = false; n.layers.set(2);
+    k.ort = d.ort; k.index = d.index; k.start = d.start; k.info = d.info; k.letztes = 0; this.gruppe.add(n);
+    this.da[d.schluessel] = 255; this.daTextur.needsUpdate = true; this.fertig++; this.msKachel = d.ms;
   }
 
   // Dreiecke in Felder einsortieren, damit hoehe(x, y) schnell das richtige findet. So stehen Räder und Füße genau auf dem sichtbaren Boden.
@@ -112,141 +221,32 @@ export class Boden {
     return s >= -1e-5 && t >= -1e-5 && s + t <= 1.00001 ? pz[a] + s * (pz[b] - pz[a]) + t * (pz[c] - pz[a]) : NaN;
   }
 
+  // Genaues Dreieck unter einem Punkt suchen. Zurück: Höhe oder NaN; this.mat = Material dort
+  genauHoehe(ost, nord) {
+    const x = ost - KARTE.links, y = nord - KARTE.unten, i = Math.floor(x / 100), j = Math.floor(y / 100), k = this.nah.get(j * KARTE.breit / 100 + i); if (!k || !k.netz) return NaN;
+    const px = x - i * 100, pz = -(y - j * 100), O = k.ort, I = k.index;
+    const probe = (t) => {
+      const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ax = O[a], az = O[a + 2], ux = O[b] - ax, uz = O[b + 2] - az, vx = O[c] - ax, vz = O[c + 2] - az, d = ux * vz - vx * uz; if (Math.abs(d) < 1e-7) return NaN;
+      const s = ((px - ax) * vz - vx * (pz - az)) / d, r = (ux * (pz - az) - (px - ax) * uz) / d;
+      if (s < -1e-4 || r < -1e-4 || s + r > 1.0001) return NaN;
+      this.mat = k.info[I[t] * 4]; return O[a + 1] + s * (O[b + 1] - O[a + 1]) + r * (O[c + 1] - O[a + 1]);
+    };
+    let h = probe(k.letztes); if (h === h) return h;
+    const z = Math.min(24, Math.floor(-pz / 4)) * 25 + Math.min(24, Math.floor(px / 4));
+    for (let t = k.start[z]; t < k.start[z + 1]; t += 3) { h = probe(t); if (h === h) { k.letztes = t; return h; } }
+    return NaN;
+  }
+
   hoehe(ost, nord) {
+    const g = this.genauHoehe(ost, nord); if (g === g) return g;
+    this.mat = -1; return this.grobHoehe(ost, nord);
+  }
+
+  grobHoehe(ost, nord) {
     const x = Math.min(Math.max(ost - KARTE.links, 0), KARTE.breit - .001), y = Math.min(Math.max(nord - KARTE.unten, 0), KARTE.hoch - .001);
     let h = this.imDreieck(this.letztes, x, y); if (h === h) return h;       // meistens fragt man gleich nebenan noch einmal
     const f = Math.floor(y / FELD) * this.spalten + Math.floor(x / FELD);
     for (let k = this.start[f]; k < this.start[f + 1]; k++) { h = this.imDreieck(this.liste[k], x, y); if (h === h) { this.letztes = this.liste[k]; return h; } }
     return this.pz[this.ecken[this.letztes * 3]];
-  }
-}
-
-// ---------- Scharfe Kacheln ----------
-// Zwei Sorten: "fein" (200 m, 20 cm pro Pixel, nur in wichtigen Gebieten) und "mittel" (400 m, 40 cm pro Pixel, überall).
-// Nur die nächsten liegen im Speicher der Grafikkarte. Je vier Kacheln stecken zusammen in einer Datei.
-const SORTEN = {
-  fein: { m: KARTE.fein, spalten: KARTE.breit / KARTE.fein, zeilen: KARTE.hoch / KARTE.fein, zeile0: 0, faktor: 1 },
-  mittel: { m: KARTE.grob, spalten: KARTE.breit / KARTE.grob, zeilen: KARTE.hoch / KARTE.grob, zeile0: KARTE.hoch / KARTE.fein, faktor: .5 },
-};
-const MAX_PAKETE = 40;                            // so viele Dateien bleiben (klein gepackt) im Arbeitsspeicher
-
-export class Kacheln {
-  // vorhanden: Liste der Paketnamen wie "fein_7_6"; umkreis: Reichweite der feinen Kacheln in Metern
-  constructor(renderer, vorhanden, plaetze, umkreis) {
-    const gl = this.gl = renderer.getContext();
-    this.renderer = renderer; this.plaetze = plaetze; this.umkreis = umkreis;
-    this.belegt = new Array(plaetze).fill(null); this.kacheln = []; this.unterwegs = 0; this.pakete = new Map();
-    const da = new Set(vorhanden);
-    for (const [art, s] of Object.entries(SORTEN)) for (let i = 0; i < s.spalten; i++) for (let j = 0; j < s.zeilen; j++) {
-      const paket = `${art}_${i >> 1}_${j >> 1}`;
-      if (da.has(paket)) this.kacheln.push({ s, i, j, paket, nr: (j & 1) * 2 + (i & 1), x: KARTE.links + i * s.m, y: KARTE.unten + j * s.m, platz: -1, blende: 0, laedt: false, leer: false, rang: 0 });
-    }
-    const N = this.N = 1024, S = this.stufen = 11, ext = gl.getExtension('EXT_texture_filter_anisotropic');
-    const t = this.feld = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, S, gl.RGBA8, N, N, plaetze);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    if (ext) gl.texParameterf(gl.TEXTURE_2D_ARRAY, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-    this.zwischen = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.zwischen);
-    gl.texStorage2D(gl.TEXTURE_2D, S, gl.RGBA8, N, N);
-    this.rahmen = gl.createFramebuffer();
-    renderer.resetState();
-    const huelle = new THREE.DataArrayTexture(null, N, N, plaetze);   // three.js kennt so unsere eigene Textur
-    const eig = renderer.properties.get(huelle);
-    eig.__webglTexture = t; eig.__webglInit = true; eig.__version = huelle.version;
-    werte.tKacheln.value = huelle;
-    this.breite = SORTEN.fein.spalten;
-    const zeilen = SORTEN.fein.zeilen + SORTEN.mittel.zeilen;
-    this.nummern = new Uint8Array(this.breite * zeilen * 4);
-    const nr = this.nrTextur = new THREE.DataTexture(this.nummern, this.breite, zeilen);
-    nr.minFilter = nr.magFilter = THREE.NearestFilter; nr.needsUpdate = true;
-    werte.tKachelnr.value = nr;
-  }
-
-  // Jede Runde: Welche Kacheln sind am wichtigsten? Fehlende laden, neue weich einblenden.
-  schritt(kamera, blick, dt) {
-    let geaendert = false;
-    const wunsch = [];
-    for (const k of this.kacheln) {
-      const m = k.s.m, dx = Math.max(k.x - kamera.x, 0, kamera.x - k.x - m), dy = Math.max(k.y - kamera.y, 0, kamera.y - k.y - m);
-      const vorne = (k.x + m / 2 - kamera.x) * blick.x + (k.y + m / 2 - kamera.y) * blick.y;
-      k.rang = (Math.hypot(dx, dy, kamera.h * .8) + (vorne < 0 ? 90 : 0)) * k.s.faktor;     // mittlere Kacheln reichen doppelt so weit
-      if (k.platz >= 0 && k.blende < 1) { k.blende = Math.min(1, k.blende + dt * 1.6); geaendert = true; }
-      if (k.rang < this.umkreis && !k.leer) wunsch.push(k);
-    }
-    wunsch.sort((a, b) => a.rang - b.rang);
-    if (wunsch.length > this.plaetze) wunsch.length = this.plaetze;
-    this.fehlend = 0;
-    for (const k of wunsch) if (k.platz < 0) {
-      this.fehlend++;
-      if (!k.laedt && this.unterwegs < 4 && !(k.pause > performance.now())) this.lade(k);
-    }
-    if (geaendert) this.nummernSchreiben();
-  }
-
-  nummernSchreiben() {
-    this.nummern.fill(0);
-    for (const k of this.kacheln) if (k.platz >= 0) {
-      const p = ((k.j + k.s.zeile0) * this.breite + k.i) * 4;
-      this.nummern[p] = k.platz; this.nummern[p + 1] = Math.round(k.blende * k.blende * (3 - 2 * k.blende) * 255);
-    }
-    this.nrTextur.needsUpdate = true;
-  }
-
-  // Eine Datei mit vier Kacheln holen (oder aus dem Arbeitsspeicher nehmen)
-  paket(name) {
-    let p = this.pakete.get(name);
-    if (p) this.pakete.delete(name);              // wieder ans Ende stellen: zuletzt benutzt
-    else {
-      p = fetch(`daten/boden/${name}.bin`).then((a) => { if (!a.ok) throw new Error(a.status); return a.arrayBuffer(); });
-      p.catch(() => this.pakete.delete(name));
-    }
-    this.pakete.set(name, p);
-    if (this.pakete.size > MAX_PAKETE) this.pakete.delete(this.pakete.keys().next().value);
-    return p;
-  }
-
-  async lade(k) {
-    k.laedt = true; this.unterwegs++;
-    try {
-      const puffer = await this.paket(k.paket), laengen = new Uint32Array(puffer, 0, 4);
-      let start = 16; for (let i = 0; i < k.nr; i++) start += laengen[i];
-      if (!laengen[k.nr]) { k.leer = true; return; }
-      const bild = await createImageBitmap(new Blob([new Uint8Array(puffer, start, laengen[k.nr])], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      let platz = this.belegt.indexOf(null);
-      if (platz < 0) {                            // kein Platz frei: die unwichtigste Kachel weicht
-        let raus = null;
-        for (const q of this.belegt) if (!raus || q.rang > raus.rang) raus = q;
-        if (raus.rang <= k.rang) { bild.close(); return; }
-        platz = raus.platz; raus.platz = -1; raus.blende = 0;
-      }
-      this.hochladen(bild, platz); bild.close();
-      this.belegt[platz] = k; k.platz = platz; k.blende = 0.001;
-      this.nummernSchreiben();
-    } catch (e) {
-      console.warn('Kachel', k.paket, k.nr, e);
-      k.pause = performance.now() + 5000;         // z. B. Funkloch: erst in 5 Sekunden wieder versuchen
-    } finally { k.laedt = false; this.unterwegs--; }
-  }
-
-  hochladen(bild, platz) {
-    const gl = this.gl, N = this.N;
-    this.renderer.resetState();
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.bindTexture(gl.TEXTURE_2D, this.zwischen);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bild);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.feld);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rahmen);
-    for (let s = 0; s < this.stufen; s++) {
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.zwischen, s);
-      gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, s, 0, 0, platz, 0, 0, N >> s, N >> s);
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.renderer.resetState();
   }
 }

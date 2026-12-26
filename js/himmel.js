@@ -26,6 +26,7 @@ void main(){
     float dick = smoothstep(.50, .78, wolke(p + uSonne.xz * .012));
     c = mix(c, mix(vec3(1., .985, .96), vec3(.66, .71, .78), dick * .75), w * .8);
   }
+  c = mix(c, vec3(.075, .075, .066), smoothstep(-.02, -.10, r.y));          // unter dem Horizont Bodenfarbe: falls irgendwo ein Haarriss bleibt, blitzt kein Himmel durch
   bild = ausgabe(c);
 }`, { uniforms: { uRichtung: { value: new THREE.Matrix4() } }, depthTest: false, depthWrite: false });
   const netz = new THREE.Mesh(g, m);

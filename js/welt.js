@@ -2,10 +2,13 @@
 import * as THREE from '../bibliothek/three.module.min.js';
 import { ladeDateien, entpacke, alsBild } from './laden.js';
 import { werte, textur, HOEHE0, KARTE } from './gemeinsam.js';
-import { Boden, Kacheln } from './boden.js';
+import { Boden } from './boden.js';
+import { Fernbild } from './fernbild.js';
+import { ladeStoffe, ladeFarben } from './stoffe.js';
 import { baueHaeuser } from './haeuser.js';
 import { Baeume } from './baeume.js';
 import { Bruecken } from './bruecken.js';
+import { baueMauern } from './mauern.js';
 import { Hindernisse } from './hindernisse.js';
 import { baueHimmel, baueRauschen } from './himmel.js';
 import { Fuhrpark } from './auto.js';
@@ -35,26 +38,30 @@ export class Welt {
   }
 
   async lade(melde) {
-    const uebersicht = this.handy ? 'uebersicht_klein.webp' : 'uebersicht.webp';
-    const { dateien: d, pakete } = await ladeDateien(['haeuser.bin', 'gelaende.bin', 'umland.bin', 'baeume.bin', uebersicht, 'weit.webp', 'schatten.webp', 'himmel.webp', 'bodenart.png', 'bruecken.json', 'bruecken.webp', 'verkehr.bin', 'plan.json', 'figur.bin', 'figur.webp', 'karte.webp'], melde);
-    const [haeuser, gelaende, umland, baeume, bu, bw, bs, bh, ba, bruecken, bb, verkehr, plan, figur, bf, karte] = await Promise.all([entpacke(d['haeuser.bin']), entpacke(d['gelaende.bin']), entpacke(d['umland.bin']),
-      entpacke(d['baeume.bin']), alsBild(d[uebersicht]), alsBild(d['weit.webp']), alsBild(d['schatten.webp']), alsBild(d['himmel.webp']), alsBild(d['bodenart.png']),
-      d['bruecken.json'].text().then(JSON.parse), alsBild(d['bruecken.webp']), entpacke(d['verkehr.bin']), d['plan.json'].text().then(JSON.parse), entpacke(d['figur.bin']), alsBild(d['figur.webp']), alsBild(d['karte.webp'])]);
+    const karte0 = this.handy ? 'bodenkarte_klein.webp' : 'bodenkarte.webp', stoffe = this.handy ? 'stoffe_klein.bin' : 'stoffe.bin';
+    const { dateien: d, pakete } = await ladeDateien(['haeuser.bin', 'gelaende.bin', 'umland.bin', 'baeume.bin', karte0, stoffe, 'relief.bin', 'material.json', 'farbe1.webp', 'farbe2.webp', 'farbe3.webp', 'weit.webp', 'schatten.webp', 'himmel.webp', 'bodenart.png', 'bruecken.json', 'bruecken.webp', 'mauern.bin', 'verkehr.bin', 'plan.json', 'figur.bin', 'figur.webp', 'karte.webp'], melde);
+    const [haeuser, gelaende, umland, baeume, bu, bw, bs, bh, ba, bruecken, bb, verkehr, plan, figur, bf, karte, mauern] = await Promise.all([entpacke(d['haeuser.bin']), entpacke(d['gelaende.bin']), entpacke(d['umland.bin']),
+      entpacke(d['baeume.bin']), alsBild(d[karte0]), alsBild(d['weit.webp']), alsBild(d['schatten.webp']), alsBild(d['himmel.webp']), alsBild(d['bodenart.png']),
+      d['bruecken.json'].text().then(JSON.parse), alsBild(d['bruecken.webp']), entpacke(d['verkehr.bin']), d['plan.json'].text().then(JSON.parse), entpacke(d['figur.bin']), alsBild(d['figur.webp']), alsBild(d['karte.webp']), entpacke(d['mauern.bin'])]);
     const a = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    werte.tUebersicht.value = textur(bu, { schaerfe: a }); werte.tWeit.value = textur(bw, { schaerfe: a });
+    werte.tBodenkarte.value = textur(bu, { schaerfe: a }); werte.tWeit.value = textur(bw, { schaerfe: a });
     werte.tSchatten.value = textur(bs, { mip: false, schaerfe: 1 }); werte.tHimmel.value = textur(bh, { mip: false, schaerfe: 1 }); werte.tArt.value = textur(ba, { schaerfe: 4 });
     werte.tRauschen.value = baueRauschen();
-    this.boden = new Boden(gelaende, umland); this.netz = new Netz(verkehr); this.plan = plan;
-    this.haeuser = baueHaeuser(haeuser);
+    Object.entries(await ladeStoffe(this.renderer, d[stoffe], d['relief.bin'], this.handy, a)).forEach(([k, t]) => { werte[k].value = t; });
+    werte.tFarben.value = await ladeFarben(this.renderer, [1, 2, 3].map((i) => d[`farbe${i}.webp`]));
+    const lagen = JSON.parse(await d['material.json'].text());
+    this.boden = new Boden(gelaende, umland); this.boden.genau(lagen, pakete, this.handy ? 150 : 205); this.netz = new Netz(verkehr); this.plan = plan;
+    this.haeuser = baueHaeuser(haeuser, lagen);
     this.baeume = new Baeume(baeume);
     this.bruecken = new Bruecken(bruecken, textur(bb, { schaerfe: a }), (x, y) => this.boden.hoehe(x, y), this.netz.kanten);
-    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.bruecken.gruppe, this.baeume.gruppe);
-    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse, this.baeume);
+    const wand = baueMauern(mauern, lagen);
+    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.bruecken.gruppe, wand.gruppe, this.baeume.gruppe);
+    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse.concat(wand.hindernisse), this.baeume);
     this.artLesen(ba); this.kartenBild = karte;
     this.fuhrpark = new Fuhrpark(this); this.fuhrpark.parken(this.netz);
     this.figur = new Figur(figur, textur(bf, { schaerfe: a })); this.figurSchatten = new FigurSchatten(this.figur);
     this.szene.add(this.fuhrpark.gruppe, this.figur.netz, this.figurSchatten.netz);
-    this.kacheln = new Kacheln(this.renderer, pakete, this.handy ? 16 : 44, this.handy ? 260 : 480);
+    this.kacheln = new Fernbild(this.renderer, pakete, this.handy ? 9 : 20, this.handy ? 700 : 1300);
   }
 
   groesse() {
@@ -70,7 +77,7 @@ export class Welt {
     const l = Math.hypot(v.x, v.z) || 1;
     const hoch = p.y - this.boden.hoehe(p.x, -p.z);
     this.kacheln.schritt({ x: p.x, y: -p.z, h: hoch }, { x: v.x / l, y: -v.z / l }, dt);
-    this.baeume.schritt(p); this.fuhrpark.zeichne(k);
+    this.boden.schritt(p.x, -p.z); this.baeume.schritt(p); this.fuhrpark.zeichne(k);
     const r = this.renderer; r.info.reset();
     for (const c of [this.fern, this.nah]) {
       c.position.copy(p); c.quaternion.copy(k.quaternion); c.fov = k.fov; c.aspect = this.seite; c.updateProjectionMatrix();

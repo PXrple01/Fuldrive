@@ -1,4 +1,4 @@
-// Gemeinsame Bausteine für alle Grafik-Programme (Shader): Luftbild, Licht, Himmel und Dunst.
+// Gemeinsame Bausteine für alle Grafik-Programme (Shader): Bodenkarte, Baustoffe, Licht, Himmel und Dunst.
 import * as THREE from '../bibliothek/three.module.min.js';
 
 export const SONNE = (() => {                     // Sonnenstand beim Luftbildflug, siehe pipeline/licht.py
@@ -12,8 +12,9 @@ export const HOEHE0 = 300;                        // Diese Meereshöhe ist in de
 export const KARTE = { links: -3000, unten: -2800, breit: 5600, hoch: 6400, fein: 200, grob: 400 };
 
 export const werte = {                            // Werte, die alle Shader teilen
-  tUebersicht: { value: null }, tWeit: { value: null }, tSchatten: { value: null }, tHimmel: { value: null }, tArt: { value: null },
+  tBodenkarte: { value: null }, tWeit: { value: null }, tSchatten: { value: null }, tHimmel: { value: null }, tArt: { value: null },
   tKacheln: { value: null }, tKachelnr: { value: null }, tRauschen: { value: null },
+  tStoff: { value: null }, tRelief: { value: null }, tBau: { value: null }, tBauRelief: { value: null }, tFarben: { value: null },
   uSonne: { value: SONNE }, uZeit: { value: 0 }, uDunst: { value: 9000 },
 };
 
@@ -21,15 +22,14 @@ export const GLSL_GEMEINSAM = /* glsl */`
 precision highp float;
 precision highp int;
 precision highp sampler2DArray;
-uniform sampler2D tUebersicht, tWeit, tSchatten, tHimmel, tArt, tRauschen;
+uniform sampler2D tBodenkarte, tWeit, tSchatten, tHimmel, tArt, tRauschen;
 uniform highp sampler2D tKachelnr;
-uniform sampler2DArray tKacheln;
+uniform sampler2DArray tKacheln, tStoff, tRelief, tBau, tBauRelief, tFarben;
 uniform vec3 uSonne;
 uniform float uZeit, uDunst;
 
 const vec2 ECKE = vec2(${KARTE.links}., ${KARTE.unten}.), GROESSE = vec2(${KARTE.breit}., ${KARTE.hoch}.);
-const float FEIN = ${KARTE.fein}., GROB = ${KARTE.grob}.;
-const int ZEILE_GROB = ${KARTE.hoch / KARTE.fein};          // in der Nummern-Textur liegen die groben Kacheln hinter den feinen
+const float GROB = ${KARTE.grob}.;
 const vec3 SONNENLICHT = vec3(1.36, 1.26, 1.06);
 const vec3 HIMMELSLICHT = vec3(.17, .215, .32);
 
@@ -61,29 +61,21 @@ vec4 ausgabe(vec3 c){
 
 vec2 kartenUV(vec2 m){ return vec2(m.x - ECKE.x, ECKE.y + GROESSE.y - m.y) / GROESSE; }
 
-// Ein Bild aus dem Kachelstapel; q = Ort in Kacheln gezählt
-vec3 kachel(vec2 q, float platz, vec2 dx, vec2 dy){
-  vec2 f = fract(q) * .9765625 + .01171875;      // 1000 von 1024 Pixeln, der Rest ist Überstand
-  f.y = 1. - f.y;
-  return textureGrad(tKacheln, vec3(f, floor(platz * 255. + .5)), dx, dy).rgb;
-}
-
-// Amtliches Luftbild an der Stelle m (Meter östlich/nördlich der Mitte).
-// Grundlage ist immer die Übersicht; die schärferen Kacheln (40 cm und 20 cm pro Pixel) werden weich darübergeblendet.
-vec3 luftbild(vec2 m){
-  vec3 c = texture(tUebersicht, kartenUV(m)).rgb;
-  vec2 q = m - ECKE, dx = dFdx(m), dy = dFdy(m);
-  dx.y = -dx.y; dy.y = -dy.y;
-  if (q.x > 0. && q.y > 0. && q.x < GROESSE.x && q.y < GROESSE.y) {
-    vec4 f = texelFetch(tKachelnr, ivec2(q / FEIN), 0);
-    if (f.g < 1.) {
-      vec4 g = texelFetch(tKachelnr, ivec2(q / GROB) + ivec2(0, ZEILE_GROB), 0);
-      if (g.g > 0.) c = mix(c, kachel(q / GROB, g.r, dx * .9765625 / GROB, dy * .9765625 / GROB), g.g);
-    }
-    if (f.g > 0.) c = mix(c, kachel(q / FEIN, f.r, dx * .9765625 / FEIN, dy * .9765625 / FEIN), f.g);
+// Gemalte Karte des Bodens (nur für die Ferne) an der Stelle m (Meter östlich/nördlich der Mitte).
+// Grundlage ist die Übersicht; die schärferen Kacheln (40 cm pro Pixel) werden weich darübergeblendet.
+vec3 bodenkarte(vec2 m){
+  vec3 c = texture(tBodenkarte, kartenUV(m)).rgb;
+  vec2 q = (m - ECKE) / GROB, dx = dFdx(m) / GROB, dy = dFdy(m) / GROB; dx.y = -dx.y; dy.y = -dy.y;
+  if (q.x > 0. && q.y > 0. && q.x < GROESSE.x / GROB && q.y < GROESSE.y / GROB) {
+    vec4 g = texelFetch(tKachelnr, ivec2(q), 0);
+    if (g.g > 0.) { vec2 f = fract(q); f.y = 1. - f.y; c = mix(c, textureGrad(tKacheln, vec3(f, floor(g.r * 255. + .5)), dx, dy).rgb, g.g); }
   }
   return c * c;
 }
+
+// Struktur eines Baustoffs (Putz, Ziegel …) als Vielfaches seines Mittelwerts; der Farbton kommt vom Haus selbst
+vec3 baustoff(float lage, vec2 uv){ return texture(tBau, vec3(uv, lage)).rgb / .35; }
+vec3 baurelief(float lage, vec2 uv){ return texture(tBauRelief, vec3(uv, lage)).rgb; }
 
 // Licht-Karten: x = bis zu welcher Höhe über dem Boden liegt Schatten, y = sichtbarer Himmel (0 bis 1)
 vec2 lichtkarte(vec2 m){

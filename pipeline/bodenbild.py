@@ -92,7 +92,7 @@ def fuelle(bild, x0, y1, px_pro_m, saat):
     return bild * (1 - m) + f * m
 
 
-BLOECKE = {"fein": (LINKS - 200, UNTEN, 400, 5), "mittel": (LINKS, UNTEN, 800, 2.5)}     # Anfang, Kantenlänge, Pixel pro Meter
+BLOECKE = {"fein": (LINKS - 200, UNTEN, 400, 5), "mittel": (LINKS, UNTEN, 800, 2.5), "infra": (LINKS, UNTEN, 800, 2.5)}     # Anfang, Kantenlänge, Pixel pro Meter
 _merk = {}
 
 

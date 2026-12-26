@@ -1,19 +1,19 @@
 """Materialien für Boden, Wände und Dächer. Die Vorlagen stammen von ambientCG.com (CC0, frei nutzbar).
 
 Jede Vorlage wird so umgerechnet, dass nur noch Struktur übrig bleibt (Mittelwert 1). Die Farbe kommt getrennt dazu. So kann dasselbe
-Pflaster grau, rot oder beige sein und bleibt trotzdem scharf.  Ergebnis: web/daten/material/<nr>.webp (Struktur) und <nr>n.webp (Relief)
+Pflaster grau, rot oder beige sein und bleibt trotzdem scharf.  Ergebnis: zusammengefasst in stoffe.bin (Struktur), stoffe_klein.bin (für Handys) und relief.bin
 
   python3 material.py            alle Bilder bauen"""
 import io, json, sys, zipfile
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from PIL import Image
-from gebiet import ROH, WEB
+from gebiet import ROH, WEB, ZWISCHEN
 
 SPIELRAUM = .35                 # so hell wird der Mittelwert gespeichert (Reserve für helle Stellen)
 # Schicht: Name → (Vorlage, Größe eines Bildes in Metern, Relief, Glanz)
 S = dict(
-    strasse=("Road012C", 3.2, .8, .22), strasse_neu=("Road013A", 3.6, .7, .28), flicken=("Road015B", 6.0, .7, .24), gehasphalt=("Asphalt031", 1.6, .8, .12),
+    strasse=("Asphalt031", 2.1, 1.0, .11), strasse_neu=("Road012A", 3.6, .7, .22), flicken=("Road015B", 6.0, .7, .20), gehasphalt=("Asphalt024A", 1.8, .8, .10),
     pflaster=("PavingStones015", 1.2, 1.0, .10), pflaster_alt=("PavingStones037", 1.2, 1.0, .08), platten=("PavingStones029", 1.2, 1.0, .12), doppelt=("PavingStones099", 2.2, 1.0, .10),
     bogen=("PavingStones151", 3.0, 1.0, .10), kopfstein=("PavingStones070", 1.9, 1.0, .12), kleinstein=("PavingStones046", 1.5, 1.0, .12), grossplatte=("PavingStones133", 1.6, 1.0, .10),
     quadrat=("PavingStones038", 1.28, 1.0, .10), betonplatte=("PavingStones136", 1.6, 1.0, .10), beton=("Concrete034", 2.5, .7, .12), waschbeton=("Concrete037", 1.2, .8, .06),
@@ -48,7 +48,7 @@ def mach(a):
     i, name = a; q = S[name][0]; z = zipfile.ZipFile(ROH / "mat" / "zip" / f"{q}.zip"); f = lin(bild(z, "_Color")); f = np.tile(f, (max(1, f.shape[1] // f.shape[0]), 1, 1)) if f.shape[0] < f.shape[1] else f
     gross = np.asarray(Image.fromarray((np.clip(srgb(f / f.mean((0, 1)) * .4), 0, 1) * 255).astype(np.uint8)).resize((16, 16), Image.BOX).resize(f.shape[1::-1], Image.BICUBIC), np.float32) / 255
     r = f / f.mean((0, 1)); g = lin(gross) / .4; r = r / np.clip(g, .4, 2) ** .55; r /= r.mean((0, 1))                    # große Flecken dämpfen, sonst sieht man die Wiederholung
-    d = WEB / "material"; d.mkdir(parents=True, exist_ok=True); aus = Image.fromarray((np.clip(srgb(r * SPIELRAUM), 0, 1) * 255).round().astype(np.uint8)).resize((1024, 1024), Image.LANCZOS)
+    d = ZWISCHEN / "material"; d.mkdir(parents=True, exist_ok=True); aus = Image.fromarray((np.clip(srgb(r * SPIELRAUM), 0, 1) * 255).round().astype(np.uint8)).resize((1024, 1024), Image.LANCZOS)
     aus.save(d / f"{i}.webp", quality=74, method=6); aus.resize((512, 512), Image.LANCZOS).save(d / f"{i}k.webp", quality=76, method=6)
     n = bild(z, "_NormalGL"); ao = bild(z, "_AmbientOcclusion"); ho = bild(z, "_Displacement"); n = np.full_like(r, .5) if n is None else n; ao = np.ones(n.shape[:2], np.float32) if ao is None else ao[..., 0]
     if n.shape[0] < n.shape[1]: n, ao = np.tile(n, (2, 1, 1)), np.tile(ao, (2, 1)); ho = np.tile(ho, (2, 1, 1)) if ho is not None else None
@@ -59,5 +59,7 @@ def mach(a):
 if __name__ == "__main__":
     with ProcessPoolExecutor(4) as ex: e = list(ex.map(mach, [(i, n) for n, i in SCHICHT.items()]))
     for i, n, f, g in e: print("%2d %-14s mittlere Farbe %s  %s KB" % (i, n, f, [round(q / 1024) for q in g]))
+    for datei, art in (("stoffe", ""), ("stoffe_klein", "k"), ("relief", "n")):
+        t = [(ZWISCHEN / "material" / f"{i}{art}.webp").read_bytes() for i in range(len(S))]; (WEB / f"{datei}.bin").write_bytes(np.array([len(t), *map(len, t)], "<u4").tobytes() + b"".join(t))
     (WEB / "material.json").write_text(json.dumps(dict(spielraum=SPIELRAUM, schichten=[[S[n][1], S[n][2], S[n][3]] for n in S], boden=[[SCHICHT[b[0]], b[2]] for b in B.values()], namen=NAMEN, lagen=list(S)), separators=(",", ":")))
     print("zusammen: %.1f MB groß, %.1f MB klein, %.1f MB Relief" % tuple(sum(q[3][k] for q in e) / 1e6 for k in range(3)))

@@ -13,12 +13,14 @@ from shapely import STRtree, box, LineString, Point, Polygon
 from shapely.ops import substring
 from scipy import ndimage as nd
 from gebiet import *
+from bodenbild import ausschnitt
 from material import M, NAMEN
 from osm import FAHRBAR, alles, um
 import json, verkehr
 
 BLOCK, KACHEL, UEBER = 400, 100, 22                  # Rechenblock, Kachel und Überstand, damit an den Rändern alles zusammenpasst
 G = .01                                              # Genauigkeit 1 cm
+GRUENWERT = .13                                      # ab diesem Pflanzenwert (NDVI) ist der Boden grün
 TIEF = .10                                           # so tief liegt die Fahrbahn unter dem Gehweg
 FEST, STEIN = {"asphalt", "paved", "concrete", "concrete:lanes", "asphaltparking:both:staggered=yes"}, {"paving_stones", "concrete:plates"}
 eck = lambda g, r: g.buffer(r, join_style="mitre").buffer(-r, join_style="mitre")
@@ -86,7 +88,7 @@ def halbe_breiten(k, vorn, hinten, geh, grund):
 
 def band(xy, lr):
     """Fläche einer Fahrbahn aus Achse und Rändern"""
-    xy = np.asarray(xy); l = verkehr.laenge(xy); (sl, wl), (sr, wr) = lr; s = np.unique(np.round(np.r_[l, sl, sr], 2)); s = s[(s >= 0) & (s <= l[-1])]
+    xy = np.asarray(xy); l = verkehr.laenge(xy); (sl, wl), (sr, wr) = lr; s = np.unique(np.clip(np.round(np.r_[l, sl, sr], 2), 0, l[-1])); s = s[np.r_[True, np.diff(s) > .02]]
     if len(s) < 2: return Polygon()
     p = np.c_[np.interp(s, l, xy[:, 0]), np.interp(s, l, xy[:, 1])]; d = np.diff(p, axis=0); d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
     r = np.r_[d[:1], d[:-1] + d[1:], d[-1:]]; r /= np.maximum(np.hypot(*r.T), 1e-6)[:, None]; k = 1 / np.clip((r * np.r_[d[:1], d]).sum(1), .5, 1); n = np.c_[-r[:, 1], r[:, 0]] * k[:, None]
@@ -134,11 +136,13 @@ def lade():
     geh = np.array([LineString(w["xy"]) for w in W if w["tags"].get("footway") == "sidewalk" or w["tags"].get("highway") in ("footway", "cycleway") and w["tags"].get("path") == "sidewalk" or w["tags"].get("is_sidepath") == "yes"]); sg, sp = seiten(K, geh, grund)
     hb = shapely.points([shapely.centroid(g).coords[0] for g in D["haus"]]); hb = STRtree(hb); D["stadt"] = np.array([len(hb.query(LineString(k["xy"]), predicate="dwithin", distance=45)) / max(verkehr.laenge(k["xy"])[-1], 40) * 100 > 2.5 and k["tempo"] <= 60 for k in K])
     print("Gehweg-Abstand bekannt bei %.0f %%, Grenze bei %.0f %%, innerorts %.0f %%" % (np.mean(~np.isnan(sg)) * 100, np.mean(~np.isnan(sp)) * 100, D["stadt"].mean() * 100), flush=True)
-    bahn = []
+    bahn = []; profil = [None] * len(K)
     for i, k in enumerate(K):
         if k["merkmal"] & (verkehr.TUNNEL | verkehr.BRUECKE): bahn.append(Polygon()); continue
         frei = [max([K[j]["b"] / 2 for j, _ in an[n] if j != i], default=0) + 3 if len(an[n]) > 2 else 0 for n in (k["ids"][0], k["ids"][-1])]
-        bahn.append(band(glatte_achse(k["xy"]), halbe_breiten(k, *frei, sg[i], sp[i])))
+        profil[i] = halbe_breiten(k, *frei, sg[i], sp[i]); bahn.append(band(glatte_achse(k["xy"]), profil[i]))
+    pickle.dump([(k["ids"][0], k["ids"][-1], len(k["ids"]), p) for k, p in zip(K, profil)], open(ZWISCHEN / "fahrbahnen.pkl", "wb"))
+    shapely.prepare(strassen); D["haupt"] = np.array([k["rang"] >= 1 or not b.is_empty and shapely.intersection(b, strassen).area > .6 * b.area for k, b in zip(K, bahn)])
     D["K"], D["bahn"] = K, bahn; D["bahn_baum"] = STRtree(bahn)
     knoten = []                                       # Kreuzungen: dort werden die Ecken ausgerundet
     for n, l in an.items():
@@ -210,9 +214,40 @@ def lade():
         if t.get("kerb") in ("lowered", "flush") or t.get("barrier") == "kerb" and t.get("kerb") in ("lowered", "flush", None): ab.append((p["xy"], 1.6, .09 if t.get("kerb") == "flush" else .075))
         elif t.get("highway") == "crossing" and t.get("kerb") != "raised": ab.append((p["xy"], -2.0, .075))        # auf der Achse: gilt für beide Ränder
     D["ab"] = ab; D["ab_baum"] = STRtree([Point(a[0]) for a in ab])
-    D["poller"] = None
+    fl = [(shapely.make_valid(g), a) for g, a in pickle.load(open(ROH / "alkis" / "Flurstueck.pkl", "rb")).values()]; D["flur"] = [pol(g) for g, _ in fl]; D["flur_baum"] = STRtree(D["flur"])
+    r = shapely.minimum_rotated_rectangle(D["haus"]); c = [np.array(q.exterior.coords) if q.geom_type == "Polygon" else np.zeros((5, 2)) for q in r]; e = [q[1] - q[0] if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])) else q[2] - q[1] for q in c]; D["haus_ri"] = np.degrees(np.arctan2([q[1] for q in e], [q[0] for q in e]))
+    import mauern
+    mw = pickle.load(open(ZWISCHEN / "mauern.pkl", "rb")); D["mauer"] = [shapely.make_valid(LineString(w["xy"]).buffer(mauern.DICKE, cap_style="flat", join_style="mitre", mitre_limit=2)) for w in mw]; D["mauer_baum"] = STRtree(D["mauer"])
+    D["rampe"], D["rampe_seg"] = rampen(D); D["rampe_baum"] = STRtree(D["rampe"])
     print("geladen: %d Fahrbahnen, %d Wege, %d Flächen, %d Absenkungen, %.0f s" % (len(bahn), len(wege), len(F), len(ab), time.time() - t0), flush=True)
     return D
+
+
+def rampen(D):
+    """Abgesenkte Bordsteine: an Übergängen und Einfahrten. Zurück: Umrisse der Rampen und die Strecken am Bordstein (x1, y1, x2, y2, Tiefe)"""
+    form, seg = [], []; achsen = [LineString(k["xy"]) for k in D["K"]]; baum = STRtree(achsen); gut = np.array([k["rang"] >= 1 and not k["merkmal"] & 3 for k in D["K"]])
+    def eintragen(p, i, halb, tief, seite=None):
+        l = achsen[i]; s = l.project(Point(p)); a, b = (np.array(l.interpolate(q).coords[0]) for q in (max(0, s - .5), min(l.length, s + .5))); d = (b - a) / max(np.hypot(*(b - a)), 1e-6); n = np.array([-d[1], d[0]]); c = np.array(l.interpolate(s).coords[0]); rand = D["bahn"][i]
+        for v in (1, -1) if seite is None else (seite,):
+            z = LineString([c, c + n * v * 14]).intersection(rand)
+            if z.is_empty: continue
+            q = np.array(z.coords[-1]) if z.geom_type == "LineString" else c + n * v * z.length
+            seg.append((*(q - d * halb), *(q + d * halb), tief)); form.append(LineString([q - d * halb, q + d * halb]).buffer(1.25, quad_segs=2))
+    for p, halb, tief in D["ab"]:
+        k = [i for i in baum.query(Point(p), predicate="dwithin", distance=11 if halb > 0 else 1.5) if gut[i]]
+        if not k: continue
+        i = min(k, key=lambda i: achsen[i].distance(Point(p)))
+        if halb < 0: eintragen(p, i, -halb, tief)
+        else:
+            l = achsen[i]; s = l.project(Point(p)); c = np.array(l.interpolate(s).coords[0]); e = np.array(l.interpolate(min(l.length, s + .5)).coords[0]) - np.array(l.interpolate(max(0, s - .5)).coords[0]); o = np.asarray(p) - c; eintragen(p, i, halb, tief, 1 if e[0] * o[1] - e[1] * o[0] > 0 else -1)
+    for f, art, mat, rang, l, t in D["wege"]:                                    # Einfahrten
+        if art != "zufahrt": continue
+        for p in (l.coords[0], l.coords[-1]):
+            k = [i for i in baum.query(Point(p), predicate="dwithin", distance=.6) if gut[i]]
+            if k:
+                i = k[0]; m = np.array(l.interpolate(6, normalized=False).coords[0] if p == l.coords[0] else l.interpolate(max(0, l.length - 6)).coords[0]) - np.array(p); a = achsen[i]; s = a.project(Point(p)); e = np.array(a.interpolate(min(a.length, s + .5)).coords[0]) - np.array(a.interpolate(max(0, s - .5)).coords[0])
+                eintragen(p, i, f.area / max(l.length, 1) / 2 + .7, .07, 1 if e[0] * m[1] - e[1] * m[0] > 0 else -1)
+    return form, seg
 
 
 def raster():
@@ -257,16 +292,26 @@ def umrisse(maske, x0, y1, m, mindest, tol):
     return pol(shapely.union_all(aus)) if aus else Polygon()
 
 
+def sicher_(f, a, b):
+    try: return f(a, b, grid_size=G)
+    except shapely.errors.GEOSException: return f(shapely.set_precision(shapely.make_valid(a), G).buffer(0), shapely.set_precision(shapely.make_valid(b), G).buffer(0), grid_size=G)
+
+
+ohne = lambda a, b: sicher_(shapely.difference, a, b)
+schnitt = lambda a, b: sicher_(shapely.intersection, a, b)
+dazu_ = lambda a, b: sicher_(shapely.union, a, b)
+
+
 def rechne(a):
     i, j = a; t0 = time.time(); X0, Y0 = LINKS + i * BLOCK, UNTEN + j * BLOCK; innen = box(X0, Y0, X0 + BLOCK, Y0 + BLOCK); B = box(X0 - UEBER, Y0 - UEBER, X0 + BLOCK + UEBER, Y0 + BLOCK + UEBER)
     un = lambda l: shapely.set_precision(shapely.union_all([pol(g) for g in l], grid_size=G), G) if len(l) else Polygon()
-    schneid = lambda g: pol(shapely.intersection(g, B, grid_size=G))
+    schneid = lambda g: pol(shapely.intersection(g, B))
     # ---- Fahrbahn mit ausgerundeten Ecken
-    f = [k for k in D["bahn_baum"].query(B) if not D["bahn"][k].is_empty]; haupt = [k for k in f if D["K"][k]["rang"] >= 1]; stich = [k for k in f if D["K"][k]["rang"] < 1]
+    f = [k for k in D["bahn_baum"].query(B) if not D["bahn"][k].is_empty]; haupt = [k for k in f if D["haupt"][k]]; stich = [k for k in f if not D["haupt"][k]]
     bahn = schneid(un([D["bahn"][k] for k in haupt])); rund = []
     for k in D["knoten_baum"].query(B):
-        p, r, w = D["knoten"][k]; s = bahn.intersection(p.buffer(w + r))
-        if not s.is_empty: rund.append(s.buffer(r, quad_segs=5).buffer(-r, quad_segs=5).intersection(p.buffer(w)))
+        p, r, w = D["knoten"][k]; s = schnitt(bahn, p.buffer(w + r))
+        if not s.is_empty: rund.append(schnitt(s.buffer(r, quad_segs=5).buffer(-r, quad_segs=5), p.buffer(w)))
     osmf = [D["osm"][k] for k in D["osm_baum"].query(B)]; insel = [q for q in osmf if q[3] == "insel"]
     bahn = pol(un([bahn, *rund])); bahn = pol(bahn.buffer(.25, join_style="round", quad_segs=2).buffer(-.25, join_style="round", quad_segs=2)).simplify(.03)
     # ---- Straßengrundstück
@@ -274,39 +319,40 @@ def rechne(a):
     strasse = un([g for g, n, b in nu if n == "Straßenverkehr" or n == "Platz" and b != "Parkplatz"]); weggrund = un([g for g, n, b in nu if n == "Weg"])
     rs = lambda n: RA[n][zy, zx]
     zy, zx = slice(OBEN + RAND - (Y0 + BLOCK + UEBER), OBEN + RAND - (Y0 - UEBER)), slice(X0 - UEBER - LINKS + RAND, X0 + BLOCK + UEBER - LINKS + RAND); x0, y1 = X0 - UEBER, Y0 + BLOCK + UEBER
-    # grün oder befestigt: aus dem Luftbild, unter Bäumen vom Rand her aufgefüllt
-    gr = cv2.GaussianBlur(np.where(rs("frei"), rs("gruen"), 0).astype(np.float32), (0, 0), .9); ge = cv2.GaussianBlur(rs("frei").astype(np.float32), (0, 0), .9); sicher = ge > .25; idx = nd.distance_transform_edt(~sicher, return_distances=False, return_indices=True)
-    wert = np.where(sicher, gr / np.maximum(ge, .01), 0)[tuple(idx)]; wert = cv2.resize(nd.median_filter(wert, 3), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC); wert = cv2.GaussianBlur(wert, (0, 0), 1.3); gruen = umrisse(wert > 23, x0, y1, .5, 5, .22)
-    wert_s = cv2.resize(np.where(rs("frei"), rs("gruen"), -20).astype(np.float32), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC); streifen = umrisse(cv2.GaussianBlur(wert_s, (0, 0), 1.2) > 24, x0, y1, .5, 3, .25)
+    # grün oder befestigt: aus dem Infrarotbild (40 cm je Pixel), unter Bäumen vom Rand her aufgefüllt
+    frei = cv2.resize(rs("frei").astype(np.uint8), (rs("frei").shape[1] * 5 // 2, rs("frei").shape[0] * 5 // 2), interpolation=cv2.INTER_NEAREST) > 0; n = frei.shape[0]
+    ir = ausschnitt("infra", x0, y1, n).astype(np.float32); ndvi = (ir[..., 0] - ir[..., 1]) / (ir[..., 0] + ir[..., 1] + 12)
+    gr = cv2.GaussianBlur(np.where(frei, ndvi, 0).astype(np.float32), (0, 0), .8); ge = cv2.GaussianBlur(frei.astype(np.float32), (0, 0), .8); sicher = ge > .4; idx = nd.distance_transform_edt(~sicher, return_distances=False, return_indices=True)
+    wert = np.where(sicher, gr / np.maximum(ge, .01), 0); offen = np.where(sicher, wert, -1).astype(np.float32); wert = cv2.GaussianBlur(cv2.medianBlur(wert[tuple(idx)].astype(np.float32), 5), (0, 0), 1.4)
+    gruen = umrisse(wert > GRUENWERT, x0, y1, .4, 4, .2); streifen = umrisse(cv2.GaussianBlur(cv2.medianBlur(offen, 5), (0, 0), 1.2) > GRUENWERT, x0, y1, .4, 3, .22)
     # ---- Schichten, von oben nach unten: (Fläche, Material, Art, Merkmale)
     S = []; dazu = lambda g, mat, art, **m: None if g is None or g.is_empty else S.append((g, mat, art, m))
     haus = un([D["haus"][k] for k in D["haus_baum"].query(B)])
-    inseln = un([q[0] for q in insel]) if insel else Polygon(); fahr = pol(bahn.difference(inseln, grid_size=G))
-    ort = strasse.intersection(fahr.buffer(9)).area > 0
-    gehflaeche = pol(strasse.difference(fahr, grid_size=G)); gehflaeche = pol(gehflaeche.difference(streifen)) if not streifen.is_empty else gehflaeche
-    wege = [D["wege"][k] for k in D["wege_baum"].query(B)]; geh_osm = un([w[0] for w in wege if w[1] == "gehweg"]); stein = gehflaeche.union(geh_osm).intersection(fahr.buffer(3)) if True else None
+    inseln = un([q[0] for q in insel]) if insel else Polygon(); fahr = pol(ohne(bahn, inseln))
+    gehflaeche = pol(ohne(strasse, fahr)); gehflaeche = pol(ohne(gehflaeche, streifen)) if not streifen.is_empty else gehflaeche
+    wege = [D["wege"][k] for k in D["wege_baum"].query(B)]; geh_osm = un([w[0] for w in wege if w[1] == "gehweg"])
     # Bordstein gibt es, wo neben der Fahrbahn ein Gehweg oder eine befestigte Fläche liegt
-    bord_aussen = pol(fahr.buffer(.15, join_style="mitre", mitre_limit=2).difference(fahr, grid_size=G)); neben = un([gehflaeche.intersection(fahr.buffer(2.5)), geh_osm, inseln]).buffer(.4)
-    bord = pol(bord_aussen.intersection(neben, grid_size=G)); rinne = pol(fahr.difference(fahr.buffer(-.30, join_style="mitre", mitre_limit=2), grid_size=G).intersection(bord.buffer(.5), grid_size=G))
+    bord_aussen = pol(ohne(fahr.buffer(.15, join_style="mitre", mitre_limit=2), fahr)); innerorts = [D["bahn"][k] for k in haupt if D["stadt"][k]]; neben = dazu_(un([schnitt(gehflaeche, fahr.buffer(2.5)), geh_osm, inseln]).buffer(.4), un(innerorts).buffer(.3) if innerorts else Polygon())
+    bord = pol(schnitt(bord_aussen, neben)); rinne = pol(schnitt(ohne(fahr, fahr.buffer(-.30, join_style="mitre", mitre_limit=2)), bord.buffer(.5)))
     # Fahrbahn je Straße (eigene Farbe, eigener Belag)
-    for g, mat, rang, art, t in insel: dazu(pol(g.difference(bord_aussen)), mat or M["pflaster"], "insel")
+    k = D["mauer_baum"].query(B); mauer = pol(ohne(un([D["mauer"][i] for i in k]), haus)) if len(k) else Polygon(); dazu(mauer, M["beton"], "mauer")
+    for g, mat, rang, art, t in insel: dazu(pol(ohne(g, bord_aussen)), mat or M["pflaster"], "insel")
     dazu(bord, M["bord"], "bord"); dazu(rinne, M["rinne"], "rinne", tief=1)
     for g, mat, rang, art, t in sorted((q for q in osmf if q[2] >= 40 and q[3] != "insel"), key=lambda q: -q[2]): dazu(g, mat, art, t=t)
     rest = fahr
     for k in sorted(haupt, key=lambda k: -D["K"][k]["rang"]):
-        q = D["K"][k]; g = pol(D["bahn"][k].buffer(.02).intersection(rest, grid_size=G)); dazu(g, BELAG_K[k], "bahn", tief=1, k=int(k), axis=1)
+        q = D["K"][k]; g = pol(schnitt(D["bahn"][k].buffer(.02), rest)); dazu(g, BELAG_K[k], "bahn", tief=1, k=int(k), axis=1)
     dazu(fahr, M["asphalt"], "bahn", tief=1)
     for w in sorted((w for w in wege if w[1] == "treppe"), key=lambda w: -w[3]): dazu(w[0], w[2] if w[2] != M["asphalt"] else M["platten"], "treppe", achse=w[4], t=w[5])
-    for w in (w for w in wege if w[1] == "gehweg"): dazu(pol(w[0].buffer(.02)), w[2], "gehweg", achse=w[4])
+    for w in (w for w in wege if w[1] == "gehweg"): dazu(pol(ohne(w[0], gehflaeche)), w[2], "gehweg", achse=w[4])
     zug = [w for w in wege if w[1] in ("weg", "zufahrt")]
-    im_geh = gehflaeche.intersection(fahr.buffer(4.5))
     for g, mat, rang, art, t in sorted((q for q in osmf if 20 <= q[2] < 40), key=lambda q: -q[2]):
         if rang >= 22: dazu(g, mat or M["pflaster"], art, t=t)
     for w in sorted((w for w in zug if w[3] >= 5), key=lambda w: (w[2] == M["asphalt"], -w[3])): dazu(w[0], w[2], "weg", achse=w[4])
-    dazu(pol(gehflaeche.intersection(fahr.buffer(6.5)).difference(un([q[0] for q in osmf if q[3] in ("platz", "parkplatz")]))) , 0, "gehflaeche")
+    dazu(pol(ohne(schnitt(gehflaeche, fahr.buffer(6.5)), un([q[0] for q in osmf if q[3] in ("platz", "parkplatz")]))) , 0, "gehflaeche")
     for w in sorted((w for w in zug if w[3] in (3, 4)), key=lambda w: -w[3]): dazu(w[0], w[2], "zufahrt", achse=w[4])
     for k in stich: dazu(D["bahn"][k], BELAG_K[k], "zufahrt", k=int(k), axis=1)
-    for g, mat, rang, art, t in sorted((q for q in osmf if 20 <= q[2] < 22), key=lambda q: (-q[2], q[0].area)): dazu(pol(g.difference(streifen)) if art == "parkplatz" else g, mat or M["asphalt"], art, t=t)
+    for g, mat, rang, art, t in sorted((q for q in osmf if 20 <= q[2] < 22), key=lambda q: (-q[2], q[0].area)): dazu(pol(ohne(g, streifen)) if art == "parkplatz" else g, mat or M["asphalt"], art, t=t)
     for w in (w for w in zug if w[3] == 2): dazu(w[0], w[2], "pfad", achse=w[4])
     dazu(gehflaeche, 0, "gehflaeche")
     gl = un([D["gleis"][k] for k in D["gleis_baum"].query(B)]); dazu(gl, M["schotter"], "gleis")
@@ -315,7 +361,7 @@ def rechne(a):
     for g, mat, rang, art, t in sorted((q for q in osmf if q[2] < 20), key=lambda q: (-q[2], q[0].area)):
         if art == "wasser": dazu(g, mat, art); continue
         if art == "spielplatz" and not mat: continue
-        dazu(g if art in ("acker", "wald", "busch") else pol(g.intersection(gruen.buffer(.3))) if art in ("rasen", "wiese") else g, mat, art, t=t)
+        dazu(g if art in ("acker", "wald", "busch") else pol(schnitt(g, gruen.buffer(.3))) if art in ("rasen", "wiese") else g, mat, art, t=t)
     # Grundstücke: grün oder befestigt laut Luftbild
     for g, n, b in nu:
         g = schneid(g)
@@ -323,10 +369,92 @@ def rechne(a):
         gartig = n in ("Wohnbaufläche", "Friedhof", "Fläche gemischter Nutzung") or n.startswith(("Sport", "Fläche besonderer")); mg = M["acker"] if b == "Ackerland" else M["wiese"] if n in ("Landwirtschaft", "Sumpf") or n.startswith("Unland") or b in ("Graben",) else M["waldboden"] if n in ("Wald", "Gehölz") else M["rasen"] if gartig else M["wiese"]
         if n in ("Landwirtschaft", "Wald", "Gehölz", "Sumpf") or b == "Graben": dazu(g, mg, "natur"); continue
         if "gewässer" in n.lower(): continue
-        gg = pol(g.intersection(gruen, grid_size=G)); dazu(gg, mg, "garten"); art = "bahnhof" if n == "Bahnverkehr" else "gewerbe" if n.startswith("Industrie") else "hof"
-        dazu(pol(g.difference(gruen, grid_size=G)), {"bahnhof": M["schotter"], "gewerbe": M["asphalt"]}.get(art, M["pflaster"]) if n != "Weg" else M["split"] if b is None else M["pflaster"], art)
+        gg = pol(schnitt(g, gruen)); dazu(gg, mg, "garten"); art = "bahnhof" if n == "Bahnverkehr" else "gewerbe" if n.startswith("Industrie") else "hof"
+        dazu(pol(ohne(g, gruen)), {"bahnhof": M["schotter"], "gewerbe": M["asphalt"]}.get(art, M["pflaster"]) if n != "Weg" else M["split"] if b is None else M["pflaster"], art)
     dazu(B, M["wiese"], "rest")
     return S, dict(haus=haus, fahr=fahr, bord=bord, t=time.time() - t0, innen=innen, B=B, strasse=strasse, inseln=inseln)
+
+
+# ------------------------------------------------------------------ Schichten → lückenloses Netz aus Flächen
+def stuecke(l, grenze=11):
+    """Achse in Stücke fast gleicher Richtung teilen: [(Linie, Richtung)] und Schnitte dazwischen"""
+    p = np.array(l.coords)[:, :2]; d = np.diff(p, axis=0); n = np.hypot(*d.T); p = p[np.r_[True, n > .01]]; d = d[n > .01]
+    if len(d) == 0: return [], []
+    w = np.degrees(np.arctan2(d[:, 1], d[:, 0])); aus, schnitt, a = [], [], 0
+    for i in range(1, len(d) + 1):
+        if i == len(d) or abs((w[i] - w[a] + 90) % 180 - 90) > grenze:
+            v = p[i] - p[a]; aus.append((LineString(p[a:i + 1]), math.degrees(math.atan2(v[1], v[0]))))
+            if i < len(d):
+                m = d[i - 1] / np.hypot(*d[i - 1]) + d[i] / np.hypot(*d[i]); m /= max(np.hypot(*m), 1e-6); schnitt.append((p[i], np.array([-m[1], m[0]])))
+            a = i
+    return aus, schnitt
+
+
+MUSTER = {M[n] for n in ("pflaster", "pflaster_rot", "pflaster_alt", "platten", "doppelt", "kleinstein", "bogen", "kopfstein", "grossplatte", "quadrat", "betonplatte", "rinne", "bord", "noppen", "rippen", "rasengitter", "holz", "gitter")}
+NATUR = {M[n] for n in ("rasen", "wiese", "waldboden", "gebuesch", "acker")}
+
+
+def zerlege(S, inf):
+    """Alle Linien der Schichten zu einem Netz verschneiden; jede Masche bekommt die oberste Schicht, die dort liegt"""
+    B, innen = inf["B"], inf["innen"]; X0, Y0, X1, Y1 = innen.bounds; R = innen.buffer(3, join_style="mitre")
+    g = [pol(shapely.make_valid(shapely.set_precision(shapely.intersection(s[0], R), G))) for s in S]; da = [i for i, q in enumerate(g) if not q.is_empty]; S = [S[i] for i in da]; g = [g[i] for i in da]
+    k = [i for i in D["bahn_baum"].query(R) if not D["bahn"][i].is_empty]; achsen = []; linien = []; ri = []
+    for i in k:
+        st, sn = stuecke(LineString(glatte_achse(D["K"][i]["xy"])))
+        for l, w in st:
+            if l.distance(R) < 20: achsen.append(l); ri.append(w)
+        for p, n in sn:
+            if R.contains(Point(p)): linien.append(LineString([p - n * 9, p + n * 9]))
+    eigen = {}
+    for q, s in enumerate(S):
+        if "achse" in s[3] and s[1] in MUSTER | {0} or s[2] == "treppe":
+            st, sn = stuecke(s[3]["achse"], 14); eigen[q] = (STRtree([l for l, _ in st]), [w for _, w in st])
+            linien += [LineString([p - n * 3, p + n * 3]) for p, n in sn]
+    geh = [S[q][0] for q in range(len(S)) if S[q][2] in ("gehflaeche", "gehweg", "insel")]
+    fl = D["flur_baum"].query(R); ab = [D["rampe"][i] for i in D["rampe_baum"].query(R)]
+    netz = [shapely.boundary(q) for q in g] + [D["flur"][i].boundary for i in fl] + [LineString([(X0 + t, Y0 - 3), (X0 + t, Y1 + 3)]) for t in range(0, BLOCK + 1, KACHEL)] + [LineString([(X0 - 3, Y0 + t), (X1 + 3, Y0 + t)]) for t in range(0, BLOCK + 1, KACHEL)] + linien + [r.boundary for r in ab]
+    netz = shapely.union_all([shapely.intersection(shapely.set_precision(q, G), R) for q in netz], grid_size=G); f = shapely.get_parts(shapely.polygonize([netz])); f = f[shapely.area(f) > 0]
+    p = shapely.point_on_surface(f); x, y = shapely.get_x(p), shapely.get_y(p); w = (x > X0) & (x < X1) & (y > Y0) & (y < Y1); f, p, x, y = f[w], p[w], x[w], y[w]; nr = np.full(len(f), -1)
+    for q, h in enumerate(g):
+        r = np.flatnonzero(nr < 0)
+        if not len(r): break
+        a, b, c, d = h.bounds; r = r[(x[r] > a) & (x[r] < c) & (y[r] > b) & (y[r] < d)]
+        if len(r): shapely.prepare(h); nr[r[shapely.contains_xy(h, x[r], y[r])]] = q
+    f, p, x, y, nr = (q[nr >= 0] for q in (f, p, x, y, nr))
+    # ganz schmale Splitter gehören zum Nachbarn mit der längsten gemeinsamen Kante
+    um_ = shapely.length(f); schmal = np.flatnonzero(2 * shapely.area(f) / um_ < .05)
+    schmal = [i for i in schmal if S[nr[i]][2] not in ("bord", "rinne", "mauer") or shapely.area(f[i]) < 1e-3]
+    netz_baum = STRtree(f)
+    if schmal:
+        for i in schmal:
+            n = [j for j in netz_baum.query(f[i], predicate="intersects") if j != i]
+            if n: s = shapely.length(shapely.intersection(f[n], f[i])); j = n[int(np.argmax(s))]; nr[i] = nr[j] if s.max() > 0 else nr[i]
+    # Verlegerichtung
+    art = np.array([s[2] for s in S])[nr]; mat = np.array([s[1] for s in S])[nr]; winkel = np.zeros(len(f)); ab_strasse = np.isin(art, ("gehflaeche", "bord", "rinne", "insel", "bahn", "gehweg")) & np.isin(mat, list(MUSTER | {0}))
+    if achsen and ab_strasse.any(): baum = STRtree(achsen); i, j = baum.query_nearest(p[ab_strasse], all_matches=False); winkel[np.flatnonzero(ab_strasse)[i]] = np.array(ri)[j]
+    for q, (baum, ws) in eigen.items():
+        m = np.flatnonzero(nr == q)
+        if len(m): i, j = baum.query_nearest(p[m], all_matches=False); winkel[m[i]] = np.array(ws)[j]
+    m = np.flatnonzero(np.isin(art, ("hof", "parkplatz", "stellplatz", "platz", "gewerbe", "", "bahnhof", "bahnsteig", "zufahrt")) & (np.array([("achse" in s[3]) for s in S])[nr] == False))
+    if len(m): i, j = D["haus_baum"].query_nearest(p[m], all_matches=False); winkel[m[i]] = D["haus_ri"][j]
+    winkel = np.round((winkel % 180) / 3).astype(int) % 60; winkel[~np.isin(mat, list(MUSTER | {0}))] = 0
+    # Grundstück für Höfe (eigene Farbe und eigener Belag je Grundstück)
+    flur = np.full(len(f), -1); m = np.flatnonzero(np.isin(art, ("hof", "gewerbe", "bahnhof")))
+    if len(m):
+        i, j = D["flur_baum"].query(p[m], predicate="within"); flur[m[i]] = j
+    # Belag der Gehwege: vom nächsten eingezeichneten Gehweg übernehmen
+    q = [w for w in (D["wege"][i] for i in D["wege_baum"].query(R)) if w[1] == "gehweg"]; m = np.flatnonzero((art == "gehflaeche") & (mat == 0))
+    if q and len(m): i, j = STRtree([w[4] for w in q]).query_nearest(p[m], max_distance=7, all_matches=False); mat[m[i]] = np.array([w[2] for w in q])[j]
+    for i in schmal:                              # Splitter übernehmen auch Richtung und Grundstück des Nachbarn
+        n = [j for j in netz_baum.query(f[i], predicate="intersects") if j != i and nr[j] == nr[i]]
+        if n: j = max(n, key=lambda j: f[j].area); winkel[i], flur[i], mat[i] = winkel[j], flur[j], mat[j]
+    kachel = ((x - X0) // KACHEL).astype(int) + 4 * ((y - Y0) // KACHEL).astype(int)
+    schl = np.c_[nr, kachel, winkel, flur, mat]; _, inv = np.unique(schl, axis=0, return_inverse=True); inv = inv.ravel(); o = np.argsort(inv, kind="stable"); gr = np.split(o, np.flatnonzero(np.diff(inv[o])) + 1)
+    neu = np.array([f[q[0]] if len(q) == 1 else shapely.coverage_union_all(f[q]) for q in gr]); erst = np.array([q[0] for q in gr])
+    v0 = shapely.get_num_coordinates(neu).sum()
+    try: neu = shapely.coverage_simplify(neu, .035)
+    except Exception as e: print("coverage_simplify", e)
+    return dict(form=neu, mat=mat[erst], art=art[erst], winkel=winkel[erst], kachel=kachel[erst], flur=flur[erst], schicht=nr[erst], S=[(s[1], s[2], {k_: v for k_, v in s[3].items() if k_ in ("k", "tief", "t")}) for s in S], ecken=(int(v0), int(shapely.get_num_coordinates(neu).sum())), maschen=len(f))
 
 
 BELAG_K = {}
@@ -349,5 +477,18 @@ def vorbereiten():
     RA = dict(np.load(ZWISCHEN / "boden_raster.npz"))
 
 
+def lauf(a):
+    try: S, inf = rechne(a); r = zerlege(S, inf); pickle.dump(r, open(ZWISCHEN / "flaechen" / f"{a[0]}_{a[1]}.pkl", "wb")); return a, len(r["form"]), r["ecken"][1], ""
+    except Exception as e:
+        import traceback; return a, 0, 0, traceback.format_exc()[-600:]
+
+
 if __name__ == "__main__":
-    vorbereiten()
+    t0 = time.time(); vorbereiten(); (ZWISCHEN / "flaechen").mkdir(exist_ok=True); jobs = [(i, j) for i in range(BREIT // BLOCK) for j in range(HOCH // BLOCK)]
+    pickle.dump([tuple(map(float, q)) for q in D["rampe_seg"]], open(ZWISCHEN / "flaechen_rampen.pkl", "wb")); jobs = [a for a in jobs if len(sys.argv) < 2 or f"{a[0]}_{a[1]}" in sys.argv[1:]]
+    with get_context("fork").Pool(4) as p:
+        n = v = 0
+        for k, (a, f, e, fehler) in enumerate(p.imap_unordered(lauf, jobs), 1):
+            n += f; v += e
+            if fehler: print("FEHLER", a, fehler, flush=True)
+            if k % 40 == 0 or k == len(jobs): print(k, "von", len(jobs), "Blöcken,", n, "Flächen,", v, "Ecken, %.0f s" % (time.time() - t0), flush=True)

@@ -34,6 +34,7 @@ in vec3 vWelt;
 in vec2 vUV;
 flat in vec3 vNormale;
 uniform highp usampler2D uTab;
+uniform vec4 uDach[13];
 
 uvec4 tab(int k){ int n = int(vNr); return texelFetch(uTab, ivec2((n % ${JE_ZEILE}) * ${FELDER} + k, n / ${JE_ZEILE}), 0); }
 vec3 farbe(uint ab, uint c){ vec3 f = vec3(ab & 255u, ab >> 8, c & 255u) / 255.; return f * f; }
@@ -48,7 +49,6 @@ void main(){
   vec3 geo = normalize(cross(dx, dy));
   float weit = distance(vWelt, cameraPosition);
   vec3 blick = (vWelt - cameraPosition) / weit;
-  vec3 luft = luftbild(m);
   uvec4 b = tab(1), c = tab(2), d = tab(3);
   uint typ = c.y & 255u;
   float saat = float(d.w >> 8);
@@ -56,21 +56,27 @@ void main(){
   vec4 korn = texture(tRauschen, vUV * .37 + saat * .13);
   vec4 fleck = texture(tRauschen, vUV * .021 + saat * .31);
 
-  if (typ == 15u) {                               // ---------- Dach: amtliches Luftbild
-    float neigung = float(b.x) / 65535. * 1.5707963;
-    vec3 k = mix(luft, wand * (.86 + .3 * fleck.a), smoothstep(.95, 1.25, neigung));
-    if (neigung > .3) {                           // Ziegelreihen, nur aus der Nähe erkennbar
-      float hang = vUV.y / max(sin(neigung), .2);
-      vec2 g = vec2(abs(dot(dx, vNormale)) + abs(dot(dy, vNormale)), 0.);
-      float laengs = dot(vWelt, vec3(vNormale.z, 0., -vNormale.x));
-      float fl = fwidth(laengs), fh = fuv.y / max(sin(neigung), .2);
-      float reiheNr = floor(hang / .34);
-      float fuge = reihe(hang / .34, fh / .34, 0., .16) - .16;
-      float spalt = reihe(laengs / .24 + .5 * mod(reiheNr, 2.), fl / .24, 0., .12) - .12;
-      float einzeln = (zufall(vec2(reiheNr, floor(laengs / .24 + .5 * mod(reiheNr, 2.))) + saat) - .5) * smoothstep(.25, .08, max(fl, fh));
-      k *= 1. - .34 * fuge - .2 * spalt * smoothstep(.2, .05, fl) + .16 * einzeln;
-    }
-    bild = ausgabe(dunst(k * (1. + .12 * (korn.r - .5)), vWelt));
+  if (typ == 15u) {                               // ---------- Dach: Ziegel, Schiefer, Blech, Kies … mit der echten Dachfarbe
+    uint sorte = c.y >> 8;
+    vec4 st = uDach[sorte];                       // Lage im Bilderstapel (negativ: Bodenstoff), Größe, Relief, Glanz
+    float neigung = float(b.x) / 65535. * 1.5707963, si = sin(neigung), co = cos(neigung);
+    vec3 auf = vNormale * co + vec3(0., si, 0.), quer = vec3(-vNormale.z, 0., vNormale.x), n0 = vec3(0., co, 0.) - vNormale * si;
+    float hang = si > .1 ? vUV.y / si : dot(vWelt, vNormale), laengs = dot(vWelt, quer);
+    vec2 uv = vec2(laengs, hang) / st.y, gx = dFdx(uv), gy = dFdy(uv);
+    vec3 t, r;
+    if (st.x < 0.) { t = textureGrad(tStoff, vec3(uv, -st.x - 1.), gx, gy).rgb / .35; r = textureGrad(tRelief, vec3(uv, -st.x - 1.), gx, gy).rgb; }
+    else { t = textureGrad(tBau, vec3(uv, st.x), gx, gy).rgb / .35; r = textureGrad(tBauRelief, vec3(uv, st.x), gx, gy).rgb; }
+    if (sorte == 0u) { t = vec3(1.); r = vec3(.5, .5, 1.); }
+    vec3 k = wand * mix(vec3(1.), t, .92) * (1. + (fleck.a - .5) * .3 + (texture(tRauschen, vec2(laengs, hang) * .11 + saat).g - .5) * .2);
+    vec2 rn = (r.xy * 2. - 1.) * st.z * smoothstep(140., 25., weit);
+    vec3 n = normalize(n0 + quer * rn.x + auf * rn.y);
+    float hoch = float(b.y) * .01 + vUV.y;        // Höhe über dem Gelände
+    vec2 lk = lichtkarte(m);
+    float so = max(dot(n, uSonne), 0.) * smoothstep(-1.7, -.5, hoch - lk.x), ao = mix(1., r.z, .7 * smoothstep(140., 30., weit));
+    vec3 hv = normalize(uSonne - blick);
+    vec3 l = SONNENLICHT * so + (HIMMELSLICHT * (.75 + .5 * n.y) + vec3(.06, .055, .045) * (1. - n.y)) * ao;
+    k = k * l + (SONNENLICHT * so * pow(max(dot(n, hv), 0.), 30.) * .8 + himmelsfarbe(reflect(blick, n)) * (.04 + .96 * pow(1. - max(dot(-blick, n), 0.), 5.)) * .4) * st.w;
+    bild = ausgabe(dunst(k, vWelt));
     return;
   }
 
@@ -223,7 +229,10 @@ void main(){
   bild = ausgabe(dunst(k * licht * dunkel, vWelt));
 }`;
 
-export function baueHaeuser(daten) {
+// Dachbeläge: Name der Lage in material.json (mit * = Bodenstoff), Reihenfolge wie in pipeline/haeuser_bauen.py
+const DACH = ['putz', '*kies', '*strasse_neu', '*wiese', 'wellblech', 'ziegel', 'ziegel_neu', 'ziegel_grau', 'biber', 'schiefer', 'schiefer_rund', 'putz', 'schiefer'];
+
+export function baueHaeuser(daten, stoffe) {
   const { meta, x, y, z, zahl, dreiecke, idx, tab } = daten;
   const M = meta.mass, anzahl = zahl.length;
 
@@ -241,7 +250,9 @@ export function baueHaeuser(daten) {
   t.minFilter = t.magFilter = THREE.NearestFilter;
   t.needsUpdate = true;
 
-  const mat = material(VERTEX, FRAGMENT, { uniforms: { uTab: { value: t } } });
+  const mat = material(VERTEX, FRAGMENT, { uniforms: { uTab: { value: t }, uDach: { value: DACH.map((n) => {
+    const b = n[0] === '*', i = stoffe.lagen.indexOf(b ? n.slice(1) : n), l = stoffe.schichten[i]; return new THREE.Vector4(b ? -i - 1 : i - 32, l[0], l[1], l[2]);
+  }) } } });
   const gruppe = new THREE.Group();
   let p = 0, f = 0, q = 0, ax = 0, ay = 0, az = 0;
   for (const b of meta.bloecke) {

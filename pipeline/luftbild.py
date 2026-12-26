@@ -7,8 +7,8 @@ from gebiet import ZWISCHEN, MITTE, LINKS, RECHTS, UNTEN, OBEN, ist_scharf
 WMS = "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows"
 
 
-def hole(x0, y0, meter, px):
-    q = dict(SERVICE="WMS", VERSION="1.3.0", REQUEST="GetMap", LAYERS="he_dop_rgb", STYLES="", CRS="EPSG:25832",
+def hole(x0, y0, meter, px, ebene="he_dop_rgb"):
+    q = dict(SERVICE="WMS", VERSION="1.3.0", REQUEST="GetMap", LAYERS=ebene, STYLES="", CRS="EPSG:25832",
              BBOX=f"{x0},{y0},{x0 + meter},{y0 + meter}", WIDTH=px, HEIGHT=px, FORMAT="image/png")
     for versuch in range(4):
         try:
@@ -24,11 +24,20 @@ def block(a):
     name, x0, y0, meter, px = a
     ziel = ZWISCHEN / "luft" / f"{name}_{x0}_{y0}.png"
     if not ziel.exists():
-        hole(x0, y0, meter, px).save(ziel, compress_level=1)
+        hole(x0, y0, meter, px, "he_dop20_cir" if name == "infra" else "he_dop_rgb").save(ziel, compress_level=1)
     return ziel.name
 
 
-if __name__ == "__main__":
+def infrarot():
+    """Infrarot-Luftbild (40 cm pro Pixel): darin leuchten Pflanzen, deshalb erkennt man Wiesen sicher"""
+    jobs = [("infra", x, y, 800, 2000) for x in range(LINKS, RECHTS, 800) for y in range(UNTEN, OBEN, 800)]
+    with ThreadPoolExecutor(5) as ex:
+        list(ex.map(block, jobs))
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["infrarot"]:
+    infrarot()
+elif __name__ == "__main__":
     (ZWISCHEN / "luft").mkdir(parents=True, exist_ok=True)
     jobs = []
     for x in range(LINKS - 200, RECHTS, 400):              # ganz scharf: 20 cm pro Pixel, nur in den wichtigen Gebieten

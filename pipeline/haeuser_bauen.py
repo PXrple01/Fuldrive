@@ -16,7 +16,7 @@ from shapely.strtree import STRtree
 import tuerme
 from gebiet import ZWISCHEN, WEB, ROH, MITTE, LINKS, UNTEN, OBEN, BREIT, HOCH, RAND, BLOCK
 from bodenbild import entwickeln
-from licht import uebersicht
+from licht import schattenhoehe, uebersicht
 from packen import schreibe
 
 MASS = 64                      # 1 Einheit = 1/64 m
@@ -193,16 +193,56 @@ def ueberstand(ring, N):
     return neu, traufen
 
 
+SONNE = np.array([np.sin(np.radians(125.25)) * np.cos(np.radians(42)), np.cos(np.radians(125.25)) * np.cos(np.radians(42)), np.sin(np.radians(42))])
+# Dachbeläge, Nummern wie in web/js/haeuser.js
+GLATT, KIES, BITUMEN, GRUEN, BLECH, ZIEGEL, ZIEGEL_NEU, ZIEGEL_GRAU, BIBER, SCHIEFER, RUNDSCHIEFER, GLAS, KUPFER = range(13)
+licht = lambda N: 1.22 * max(float(N @ SONNE), 0) + 0.24          # so viel Licht fällt auf eine Fläche mit dieser Richtung
+
+
 def dachfarbe(p, t, zufall):
-    """Mittlere Farbe der Dachfläche im Luftbild (für sehr steile Dächer, die von oben kaum zu sehen sind)"""
+    """Mittlere Farbe der Dachfläche im Luftbild und Anteil der sonnigen Messpunkte"""
     a, b, c = p[t[:, 0], :2], p[t[:, 1], :2], p[t[:, 2], :2]
     fl = np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])) + 1e-9
-    k = zufall.choice(len(t), 24, p=fl / fl.sum())
-    w = zufall.dirichlet((1.6, 1.6, 1.6), 24)
+    k = zufall.choice(len(t), 40, p=fl / fl.sum())
+    w = zufall.dirichlet((1.6, 1.6, 1.6), 40)
     q = a[k] * w[:, :1] + b[k] * w[:, 1:2] + c[k] * w[:, 2:]
     i = np.clip(((OBEN - q[:, 1]) * 2).astype(int), 0, luft.shape[0] - 1)
     j = np.clip(((q[:, 0] - LINKS) * 2).astype(int), 0, luft.shape[1] - 1)
-    return entwickeln(np.median(luft[i, j], 0)[None])[0].round().astype(int)
+    s = dachsonne[np.clip(i // 2, 0, HOCH - 1), np.clip(j // 2, 0, BREIT - 1)]
+    f = luft[i, j]
+    return entwickeln(np.median(f[s] if s.sum() > 7 else f, 0)[None])[0], float(s.mean())
+
+
+def dachstoff(neigung, farbe, h, alt, saat):
+    """Welcher Belag liegt auf dem Dach? Das verraten Neigung und Farbe (0 bis 255, vom Licht befreit)"""
+    r, g, b = farbe
+    hell, rot = farbe.mean(), r - b
+    if h["art"] == UEBERDACHUNG:
+        return GLATT
+    if neigung < 7:
+        return GRUEN if g > r + 3 and g > b + 9 and hell < 150 else BITUMEN if hell < 104 else GLATT if hell > 176 else KIES
+    if h["typ"] == HALLE or neigung < 13:
+        return ZIEGEL if rot > 34 and neigung > 12 else BLECH
+    if h["typ"] == KIRCHE:
+        return RUNDSCHIEFER if rot < 24 and neigung > 50 else SCHIEFER if rot < 24 else BIBER
+    if rot > 23:
+        return BIBER if alt and saat % 5 < 3 else ZIEGEL_NEU if rot > 62 or hell > 128 else ZIEGEL
+    return SCHIEFER if alt and saat % 7 < 4 else ZIEGEL_GRAU
+
+
+def dachalbedo(liste):
+    """Alle Dachflächen eines Hauses: Lichteinfall herausrechnen und gleichartige Flächen zusammenfassen. liste = [(N, Fläche, Farbe, sonnig)]"""
+    a = np.array([(f / 255) ** 2 / licht(N) for N, _, f, _ in liste])
+    L = np.array([licht(N) for N, *_ in liste])
+    steil = np.array([N[2] < 0.993 for N, *_ in liste])
+    w = np.array([fl * max(s, .05) for _, fl, _, s in liste]) * np.maximum(L - .25, .02)
+    aus = a.copy()
+    if steil.any():
+        m = (a[steil] * w[steil, None]).sum(0) / w[steil].sum()
+        fremd = np.abs(np.log(np.maximum(a, 1e-4) / np.maximum(m, 1e-4))).max(1) > .55
+        gut = (L > .55) & np.array([s > .5 for *_, s in liste])
+        aus[steil] = np.where((fremd & gut)[steil, None], a[steil], m)
+    return np.clip(np.sqrt(aus * .92) * 255, 14, 235)
 
 
 def lies_osm():
@@ -397,8 +437,10 @@ def schneide(p, r, anfang, N, tor):
 
 
 def lade_grundlagen():
-    global haeuser, boden, dach, laeden, wege, farbe_foto, osm_raster, luft, tore, weg_damit
+    global haeuser, boden, dach, laeden, wege, farbe_foto, osm_raster, luft, tore, weg_damit, dachsonne
     luft = uebersicht(2)
+    dom = np.load(ZWISCHEN / "dom1.npy").astype(np.float32)
+    dachsonne = (schattenhoehe(dom, 125.25, 42, 70) <= dom + 0.8)[RAND:-RAND, RAND:-RAND]
     haeuser = pickle.load(open(ZWISCHEN / "haeuser.pkl", "rb"))
     boden = Karte(np.load(ZWISCHEN / "gelaende.npy"), 1)
     tore, weg_damit = finde_durchfahrten()
@@ -598,6 +640,7 @@ def baue(nummern):
                     pts.append(np.array([ecke(tor["a"], q[i]), ecke(tor["b"], q[i]), ecke(tor["b"], q[i + 1]), ecke(tor["a"], q[i + 1])]))
                     dre += [k, k + 1, k + 2, k, k + 2, k + 3]
                 fuege(np.concatenate(pts), dre, [0] * 9 + [SAUM | 1 << 8, 0, 0, 0, 0, wand[0] | wand[1] << 8, wand[2] | (saat & 255) << 8, 0, 0, 0, 0])
+        fertig = []
         for ring, loecher in daecher:
             N = newell(ring)
             if np.linalg.norm(N) < 0.02:
@@ -619,13 +662,19 @@ def baue(nummern):
             t = t[np.abs(kreuz) > 1e-4]
             if not len(t):
                 continue
-            farbe = dachfarbe(p, t, zufall)
+            fertig.append((ring, traufen, N, p, t, *dachfarbe(p, t, zufall)))
+        alt = np.hypot(mitte[0] - ALT_MITTE[0], mitte[1] - ALT_MITTE[1]) < ALT_RADIUS
+        albedo = dachalbedo([(N, float(np.abs(newell(ring)[2])), f, so) for ring, _, N, _, _, f, so in fertig]) if fertig else ()
+        for (ring, traufen, N, p, t, _, _), farbe in zip(fertig, albedo):
+            stoff = dachstoff(np.degrees(np.arccos(min(1, N[2]))), farbe, h, alt, saat)
+            stat["Dach " + "GLATT KIES BITUMEN GRUEN BLECH ZIEGEL ZIEGEL_NEU ZIEGEL_GRAU BIBER SCHIEFER RUNDSCHIEFER GLAS KUPFER".split()[stoff]] += 1
+            farbe = farbe.round().astype(int)
             # Traufrichtung = waagerechte Richtung in der Dachfläche
             berg = -N[:2] / max(np.hypot(*N[:2]), 1e-6) if N[2] < 0.9995 else np.array([0.0, 1.0])
             w = int(round((np.arctan2(berg[1], berg[0]) % (2 * np.pi)) / (2 * np.pi) * 65536)) % 65536
             tief = ring[np.argmin(ring[:, 2])]
             o = np.round((tief - ursprung) * MASS).astype(int)
-            eintrag = [o[0] & 65535, o[1] & 65535, o[2] & 65535, w, int(np.arccos(min(1, N[2])) / np.pi * 2 * 65535), 0, 0, 0, 0, DACH, 0, 0, 0, 0,
+            eintrag = [o[0] & 65535, o[1] & 65535, o[2] & 65535, w, int(np.arccos(min(1, N[2])) / np.pi * 2 * 65535), int(np.clip((tief[2] - float(boden(tief[0:1], tief[1:2])[0])) * 100, 0, 65535)), 0, 0, 0, DACH | stoff << 8, 0, 0, 0, 0,
                        farbe[0] | farbe[1] << 8, farbe[2] | (saat & 255) << 8, 0, 0, 0, 0]
             fuege(p, t.ravel(), eintrag)
             stat["Dachflächen"] += 1
