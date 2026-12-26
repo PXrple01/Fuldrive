@@ -8,7 +8,7 @@ const G = 9.81;
 const FARBEN = [[.93, .93, .92], [.90, .91, .92], [.10, .10, .11], [.14, .15, .17], [.42, .44, .46], [.62, .64, .66], [.70, .72, .73], [.30, .32, .35], [.12, .20, .42], [.10, .30, .55], [.62, .07, .07], [.50, .06, .09], [.12, .28, .20], [.72, .56, .30], [.85, .62, .10], [.35, .24, .18]];
 const HAEUFIG = [9, 6, 10, 8, 7, 6, 5, 6, 4, 3, 4, 2, 1, 1, 1, 1];
 // Manche Fahrzeuge haben eigene Farben
-const EIGEN = { taxi: [[.88, .84, .70]], polizei: [[.72, .74, .76]], rettung: [[.88, .88, .88]], muell: [[.90, .42, .06]], bus: [[.10, .42, .22], [.12, .36, .62], [.80, .58, .08]], lkw: [[.88, .88, .88], [.16, .30, .55], [.62, .10, .08], [.12, .34, .22], [.80, .55, .10]],
+const EIGEN = { taxi: [[.88, .84, .70]], polizei: [[.72, .74, .76]], rettung: [[.88, .88, .88]], muell: [[.90, .42, .06]], bus: [[.36, .76, .20], [.36, .76, .20], [.36, .76, .20], [.40, .73, .23], [.90, .91, .90]], gelenkbus: [[.36, .76, .20], [.36, .76, .20], [.37, .74, .21], [.90, .91, .90]], ueberland: [[.74, .76, .79], [.80, .82, .84]], lkw: [[.88, .88, .88], [.16, .30, .55], [.62, .10, .08], [.12, .34, .22], [.80, .55, .10]],
   kastenwagen: [[.92, .92, .91], [.92, .92, .91], [.92, .92, .91], [.80, .60, .10], [.16, .30, .55], [.60, .62, .64]], transporter: [[.92, .92, .91], [.62, .64, .66], [.12, .20, .42], [.10, .10, .11], [.62, .07, .07]],
   sport: [[.75, .06, .05], [.90, .91, .92], [.09, .09, .10], [.12, .30, .62], [.86, .62, .06], [.42, .44, .46]], super: [[.85, .30, .03], [.80, .05, .05], [.86, .74, .06], [.36, .62, .10], [.09, .09, .10], [.90, .91, .92]], cabrio: [[.62, .07, .07], [.10, .30, .55], [.93, .93, .92], [.72, .56, .30], [.12, .28, .20]],
   motorrad: [[.10, .10, .11], [.75, .06, .05], [.10, .30, .62], [.88, .40, .05], [.20, .50, .16], [.62, .64, .66]], roller: [[.60, .78, .74], [.93, .93, .92], [.75, .06, .05], [.10, .10, .11], [.86, .74, .30]] };
@@ -115,6 +115,16 @@ export class Auto {
     return -vn;
   }
 
+  // Nachläufer (hinterer Teil eines Gelenkbusses): hängt mit der Kupplung am Vorderwagen, seine Achse läuft dem Gelenk hinterher
+  folge(dt, stadt) {
+    const z = this.zug, t = this.t, um = (w) => Math.atan2(Math.sin(w), Math.cos(w)), jx = z.x + Math.sin(z.kurs) * z.t.kupplung, jz = z.z + Math.cos(z.kurs) * z.t.kupplung; let k = z.kurs;
+    if (dt > 0) { const hx = this.x + Math.sin(this.kurs) * t.achseH, hz = this.z + Math.cos(this.kurs) * t.achseH; k = Math.atan2(jx - hx, jz - hz); const d = um(z.kurs - k); if (Math.abs(d) > .92) k = z.kurs - Math.sign(d) * .92; }
+    const S = Math.sin(k), C = Math.cos(k), x = jx - S * t.deichsel, y = jz - C * t.deichsel;
+    if (dt > 0) { this.vx = (x - this.x) / dt; this.vz = (y - this.z) / dt; this.dreh = THREE.MathUtils.clamp(um(k - this.kurs) / dt, -2, 2); this.radweg += (this.vx * S + this.vz * C) * dt / t.rad; }
+    this.x = x; this.z = y; this.kurs = k; this.knick = um(z.kurs - k); if (!dt) this.y = z.y;
+    for (const n of ['bremst', 'licht', 'blinker', 'wipp', 'wank', 'besetzt', 'gleiten', 'sinkt']) this[n] = z[n]; this.aufBoden(dt || 1, stadt); if (!dt) this.vy = 0;
+  }
+
   // Aus einem heftigen Stoß wird eine Beule: Ort im Auto, Tiefe nach Wucht. staerke = Tempoänderung in m/s
   beule(px, pz, nx, nz, staerke, hoehe = .55) {
     if (staerke < 1.8) return false; if (!this.platz) { this.platz = Auto.freierPlatz(this); if (!this.platz) return false; }
@@ -172,7 +182,7 @@ export class Auto {
 
 // ---------- Alle Autos der Stadt ----------
 const NAH = 75, FERN = 900, MAX_NAH = 40, MAX_FERN = 420, SCHATTEN = 300;
-const SELTEN = new Set(['taxi', 'polizei', 'rettung', 'muell', 'bus', 'lkw', 'motorrad', 'roller', 'super', 'pickup']);
+const SELTEN = new Set(['taxi', 'polizei', 'rettung', 'muell', 'bus', 'gelenkbus', 'gelenkheck', 'ueberland', 'lkw', 'motorrad', 'roller', 'super', 'pickup']);
 
 export class Fuhrpark {
   constructor(stadt) {
@@ -199,11 +209,14 @@ export class Fuhrpark {
   // lose = gehört zu keinem Parkplatz, wird also bewegt oder steht im Weg
   neu(typ, farbe, x, z, kurs, hoehe = 1e9, geparkt = false) {
     const y = hoehe > 1e8 ? this.stadt.untergrund(x, z, 1e9) : hoehe, a = new Auto(typ, farbe || farbeFuer(typ), x, y, z, kurs, this.nummer++ % 8);
-    a.aufBoden(1, this.stadt); a.vy = 0; this.autos.push(a); if (!geparkt) this.lose.push(a); a.geparkt = geparkt; const k = a.feld = Fuhrpark.feld(x, z); let l = this.zellen.get(k); if (!l) this.zellen.set(k, l = []); l.push(a); return a;
+    a.aufBoden(1, this.stadt); a.vy = 0; this.autos.push(a); if (!geparkt) this.lose.push(a); a.geparkt = geparkt; this.eintragen(a);
+    if (a.t.wagen) { const b = a.wagen = new Auto(a.t.wagen, a.farbe, x, y, z, kurs, a.nummer); b.zug = a; b.knick = 0; Object.defineProperty(b, 'fahrer', { get: () => a.fahrer, set() {} }); b.folge(0, this.stadt); this.autos.push(b); this.eintragen(b); }
+    return a;
   }
-  entferne(a) { a.repariere(); a.weg = true; for (const l of [this.autos, this.lose, this.zellen.get(a.feld) || []]) { const i = l.indexOf(a); if (i >= 0) l.splice(i, 1); } }
+  eintragen(a) { const k = a.feld = Fuhrpark.feld(a.x, a.z); let l = this.zellen.get(k); if (!l) this.zellen.set(k, l = []); l.push(a); }
+  entferne(a) { if (a.wagen) { const b = a.wagen; a.wagen = null; this.entferne(b); } a.repariere(); a.weg = true; for (const l of [this.autos, this.lose, this.zellen.get(a.feld) || []]) { const i = l.indexOf(a); if (i >= 0) l.splice(i, 1); } }
   // Ein geparktes Auto, das bewegt wurde, zählt ab jetzt zu den losen
-  wecke(a) { a.wach = true; if (a.geparkt) { a.geparkt = false; this.lose.push(a); } }
+  wecke(a) { a = a.zug || a; a.wach = true; if (a.geparkt) { a.geparkt = false; this.lose.push(a); } }
 
   // Geparkte Autos: am Straßenrand und auf den eingezeichneten Stellplätzen
   parken(netz, plaetze = []) {
@@ -227,15 +240,22 @@ export class Fuhrpark {
     for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) { const l = this.zellen.get(i * 4096 + j); if (l) for (const q of l) tu(q); }
   }
 
+  // Nachläufer mitziehen; stößt er an eine Wand, bremst das den ganzen Zug
+  nachziehen(a, dt) {
+    const b = a.wagen; b.stoss = 0; b.folge(dt, this.stadt); const x = b.x, z = b.z, vx = b.vx, vz = b.vz; b.wach = true; b.stosse(this.stadt); b.wach = false;
+    if (b.x !== x || b.z !== z) { a.x += (b.x - x) * .6; a.z += (b.z - z) * .6; a.vx += (b.vx - vx) * .5; a.vz += (b.vz - vz) * .5; a.stoss = Math.max(a.stoss, b.stoss); } this.umziehen(b);
+  }
+
   // Autos stoßen sich gegenseitig an; angestoßene Autos rollen aus
   schritt(dt, eigenes) {
     const leer = { gas: 0, bremse: 0, lenk: 0, hand: true }, wach = this.lose.filter((a) => a.wach || a === eigenes);
     for (const a of wach) {
       if (a !== eigenes) { a.schritt(dt, a.steuer || leer, this.stadt); if (a.tempo < .08 && Math.abs(a.dreh) < .05 && !a.inLuft) { a.wach = false; a.vx = a.vz = a.dreh = 0; } }
-      this.umziehen(a);
+      this.umziehen(a); if (a.wagen) this.nachziehen(a, dt);
     }
+    for (const a of [...wach]) if (a.wagen) wach.push(a.wagen);
     for (const a of wach) {
-      const nah = [], R = a.t.laenge / 2; this.inDerNaehe(a.x, a.z, R + 6.5, (b) => { if (b !== a && Math.abs(b.y - a.y) < 1.9 && Math.hypot(b.x - a.x, b.z - a.z) < R + b.t.laenge / 2 + .3) nah.push(b); });
+      const nah = [], R = a.t.laenge / 2; this.inDerNaehe(a.x, a.z, R + 6.5, (b) => { if (b !== a && b !== a.wagen && b !== a.zug && Math.abs(b.y - a.y) < 1.9 && Math.hypot(b.x - a.x, b.z - a.z) < R + b.t.laenge / 2 + .3) nah.push(b); });
       for (const b of nah) {
         if ((b.wach || b === eigenes) && wach.indexOf(b) >= 0 && wach.indexOf(b) < wach.indexOf(a)) continue;
         let tief = 0, nx = 0, nz = 0, px = 0, pz = 0;
@@ -245,7 +265,8 @@ export class Fuhrpark {
         }
         if (!tief) continue; this.wecke(b);
         const f = b.t.masse / (a.t.masse + b.t.masse); a.x += nx * tief * f; a.z += nz * tief * f; b.x -= nx * tief * (1 - f); b.z -= nz * tief * (1 - f);
-        a.rueckstoss(px, pz, nx, nz, b); this.umziehen(b);
+        const v = [a, b].map((c) => c.zug && [c, c.vx, c.vz, c === a ? nx * tief * f : -nx * tief * (1 - f), c === a ? nz * tief * f : -nz * tief * (1 - f)]); a.rueckstoss(px, pz, nx, nz, b); this.umziehen(b);
+        for (const q of v) if (q) { const [c, vx, vz, dx, dz] = q, g = c.t.masse / c.zug.t.masse * .8; c.zug.vx += (c.vx - vx) * g; c.zug.vz += (c.vz - vz) * g; c.zug.x += dx * .5; c.zug.z += dz * .5; }      // der Stoß geht über das Gelenk auf den Vorderwagen
       }
     }
   }
@@ -260,13 +281,13 @@ export class Fuhrpark {
     const zahl = {}; for (const t in this.arten) zahl[t] = [0, 0]; let rn = 0, rf = 0, sn = 0;
     for (const [d, a] of liste) {
       if (d > 14 && (a.x - c.x) * vx + (a.y - c.y) * vy + (a.z - c.z) * vz < grenze * d - 13) continue;
-      const z = zahl[a.typ], art = this.arten[a.typ], nah = d < NAH && z[0] < art.nah.max, w = nah ? art.nah : art.fern, i = z[nah ? 0 : 1], t = a.t;
+      const z = zahl[a.typ], art = this.arten[a.typ], nah = d < (a.t.bus ? 110 : NAH) && z[0] < art.nah.max, w = nah ? art.nah : art.fern, i = z[nah ? 0 : 1], t = a.t;
       if (i >= w.max) continue; z[nah ? 0 : 1]++;
       a.groesse = d > FERN - 120 ? (FERN - d) / 120 : 1;
-      a.matrix(M[0], true); w.n.setMatrixAt(i, M[0]); w.farbe.setXYZ(i, ...a.farbe); w.info.setXYZW(i, a.bremst, a.nummer, a.y, a.licht); w.mehr.setXYZW(i, a.platz, a.blinker, a.blaulicht, a.besetzt ? a.aufschrift : -1 - a.aufschrift);
+      a.matrix(M[0], true); w.n.setMatrixAt(i, M[0]); w.farbe.setXYZ(i, ...a.farbe); w.info.setXYZW(i, a.bremst, a.nummer, a.y, a.licht); w.mehr.setXYZW(i, a.platz, a.blinker, t.haengt ? a.knick : a.blaulicht, a.besetzt ? a.aufschrift : -1 - a.aufschrift);
       a.matrix(M[1], false);
       if (sn < SCHATTEN && !a.inLuft && d < 620) { this.schatten.netz.setMatrixAt(sn, M[1]); this.schatten.masse.setXYZW(sn++, t.breite / 2 * (t.zweirad ? .55 : 1), t.laenge / 2, t.zweirad && !a.besetzt ? 1.0 : t.hoehe, t.zweirad ? .75 : t.seite && t.haus ? t.seite[0][1] : t.hoehe * .9); }
-      if (d < 420) for (const v of [1, 0]) for (const s of [1, -1]) {
+      if (d < 420) for (const v of t.haengt ? [0] : [1, 0]) for (const s of [1, -1]) {
         const g = nah ? this.radNah : this.radFern, k = nah ? rn : rf; if (k >= g.max) continue; if (nah) rn++; else rf++;
         const lenk = v ? a.lenk : 0, R = t.rad, B = t.radbreit || 1;
         M[2].makeRotationY(lenk + (s < 0 ? Math.PI : 0)); M[3].makeRotationX((s < 0 ? -1 : 1) * a.radweg); M[2].multiply(M[3]);

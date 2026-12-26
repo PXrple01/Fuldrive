@@ -95,7 +95,7 @@ export class Spiel {
 
   naechstesAuto() {
     const p = this.p; let b = null, w = 1e9;
-    this.welt.fuhrpark.inDerNaehe(p.x, p.z, 5, (a) => { const X = p.x - a.x, Z = p.z - a.z, q = Math.sin(a.kurs), k = Math.cos(a.kurs), d = Math.hypot(Math.max(0, Math.abs(X * q + Z * k) - a.t.laenge / 2), Math.max(0, Math.abs(X * k - Z * q) - a.t.breite / 2)); if (d < 1.9 && Math.abs(a.y - p.y) < 1.5 && d < w) { w = d; b = a; } });
+    this.welt.fuhrpark.inDerNaehe(p.x, p.z, 5, (a) => { const X = p.x - a.x, Z = p.z - a.z, q = Math.sin(a.kurs), k = Math.cos(a.kurs), d = Math.hypot(Math.max(0, Math.abs(X * q + Z * k) - a.t.laenge / 2), Math.max(0, Math.abs(X * k - Z * q) - a.t.breite / 2)); if (d < 1.9 && Math.abs(a.y - p.y) < 1.5 && d < w) { w = d; b = a.zug || a; } });
     return b;
   }
 
@@ -130,7 +130,7 @@ export class Spiel {
     const zx = q.x + Math.cos(b.w) * s, zy = q.y + hoch, zz = q.z - Math.sin(b.w) * s;
     if (this.auge.y < -1e5) { this.auge.set(zx, zy, zz); this.weg = 1e3; }
     this.auge.x = zx; this.auge.z = zz; this.auge.y += (zy - this.auge.y) * weich(a ? 14 : 18, dt);                        // Höhe leicht glätten
-    const o = this.auge, soll = (a ? 5.4 + a.t.laenge * .28 + Math.min(1.8, v * .045) : 3.3) * this.zoom;
+    const o = this.auge, soll = (a ? 5.4 + (a.t.gesamt || a.t.laenge) * .28 + Math.min(1.8, v * .045) : 3.3) * this.zoom;
     let frei = w.hindernisse.frei(o.x, -o.z, o.y, o.x - dx * soll, -(o.z - dz * soll), o.y - dy * soll) * soll; if (frei < soll) frei = Math.max(.35, frei - .28);
     this.weg = frei < this.weg ? frei : this.weg + (frei - this.weg) * weich(4, dt);
     k.position.set(o.x - dx * this.weg, o.y - dy * this.weg, o.z - dz * this.weg);

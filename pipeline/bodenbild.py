@@ -34,10 +34,11 @@ def entwickeln(b):
     return np.clip(f * 255, 0, 255)
 
 
-def berechne_fuellung():
-    dgm, dom = (np.load(ZWISCHEN / f"{n}.npy") for n in ("dgm1", "dom1"))
-    haus, krone, art = (np.load(ZWISCHEN / f"{n}.npy") for n in ("hausmaske", "kronen", "bodenart"))
-    sonne = json.load(open(ZWISCHEN / "sonne.json"))
+def lichtkarten():
+    """schatten.webp (bis zu welcher Höhe liegt Schatten) und himmel.webp (wie viel Himmel ist zu sehen), 2,5 m je Punkt"""
+    dgm, dom, haus = (np.load(ZWISCHEN / f"{n}.npy") for n in ("dgm1", "dom1", "hausmaske")); sonne = json.load(open(ZWISCHEN / "sonne.json"))
+    import zob, shapely                                              # Das Milchglasdach des Busbahnhofs lässt Licht durch, es zählt hier nicht als Dach
+    x, y = np.meshgrid(np.arange(dgm.shape[1]) + LINKS - RAND + .5, OBEN + RAND - np.arange(dgm.shape[0]) - .5); glas = shapely.contains_xy(zob.DACH.buffer(1.6), x, y); dom = np.where(glas, dgm, dom); haus = haus.astype(bool) & ~glas
     s = schattenhoehe(dom, sonne["azimut"], sonne["hoehe"], 90)
     klein = lambda a: cv2.resize(a, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
     himmel = cv2.resize(himmelsoffenheit(klein(dom), klein(dgm)), dgm.shape[::-1])
@@ -48,8 +49,13 @@ def berechne_fuellung():
     for name, karte in (("schatten", np.clip((s - dgm)[tuple(i)], 0, 51) * 5), ("himmel", himmel[tuple(i)] * 255)):
         a = cv2.resize(karte[RAND:-RAND, RAND:-RAND], gr, interpolation=cv2.INTER_AREA)
         Image.fromarray(a.round().astype(np.uint8)).save(WEB / f"{name}.webp", quality=80, method=4)
-    del himmel, i, innen
 
+
+def berechne_fuellung():
+    lichtkarten(); dgm, dom = (np.load(ZWISCHEN / f"{n}.npy") for n in ("dgm1", "dom1"))
+    haus, krone, art = (np.load(ZWISCHEN / f"{n}.npy") for n in ("hausmaske", "kronen", "bodenart"))
+    sonne = json.load(open(ZWISCHEN / "sonne.json"))
+    s = schattenhoehe(dom, sonne["azimut"], sonne["hoehe"], 90)
     foto = np.zeros((*dgm.shape, 3), np.float32)
     foto[RAND:-RAND, RAND:-RAND] = uebersicht()
     maske = (cv2.dilate(krone.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ~haus

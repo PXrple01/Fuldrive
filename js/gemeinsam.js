@@ -91,7 +91,17 @@ vec2 lichtkarte(vec2 m){
 float schattenbild(highp sampler2DShadow t, vec3 p, float s){
   return .25 * (textureLod(t, p + vec3(-.75, -.30, 0.) * s, 0.) + textureLod(t, p + vec3(.30, -.75, 0.) * s, 0.) + textureLod(t, p + vec3(.75, .30, 0.) * s, 0.) + textureLod(t, p + vec3(-.30, .75, 0.) * s, 0.));
 }
-float sonnig(vec3 w, vec3 N, float grob){
+// Milchglasdach des Busbahnhofs (Lage wie in zob.js). glasdach: 1 = darunter; dort ist es hell, aber ohne scharfe Sonne
+vec2 zobort(vec3 w){ vec2 d = vec2(w.x - 604.375, -w.z - 104.43); return vec2(dot(d, vec2(-.63486, .77263)), dot(d, vec2(.77263, .63486))); }
+float glasdach(vec3 w){
+  vec2 o = zobort(w); if (abs(o.x - 53.8) > 60. || abs(o.y) > 9. || w.y > -13.4 || w.y < -20.) return 0.;
+  return smoothstep(-2., 2., min(min(o.x, 107.7 - o.x), 6.1 - abs(o.y)));
+}
+float glassonne(vec3 w){
+  float h = (-14.2 - w.y) / uSonne.y; if (h < 0. || h > 11.) return 1.;
+  vec2 o = zobort(w + uSonne * h); return 1. - .62 * smoothstep(-.05, .05, min(min(o.x, 107.7 - o.x), 6.1 - abs(o.y)));
+}
+float sonnig_(vec3 w, vec3 N, float grob){
   if (uSonnenbild.z < .5) return grob;
   float schraeg = .35 + 1.5 * sqrt(max(0., 1. - pow(dot(N, uSonne), 2.)));
   vec3 p = (uSonne2 * vec4(w + (N * schraeg + uSonne * .5) * uSonnenbild.y, 1.)).xyz; vec2 r = abs(p.xy * 2. - 1.); float g = 1. - smoothstep(.84, .98, max(r.x, r.y));
@@ -101,6 +111,7 @@ float sonnig(vec3 w, vec3 N, float grob){
   if (n > 0.) s = mix(s, schattenbild(tSonne1, q, 1. / float(textureSize(tSonne1, 0).x)), n);
   return mix(grob, s, g);
 }
+float sonnig(vec3 w, vec3 N, float grob){ return sonnig_(w, N, grob) * glassonne(w); }
 
 // Kantenglättung durch Rechnen: Wie viel vom Streifen a…b (Wiederholung alle 1) liegt im Bildpunkt der Breite w?
 float integral(float x, float a, float b){ return floor(x) * (b - a) + clamp(fract(x) - a, 0., b - a); }

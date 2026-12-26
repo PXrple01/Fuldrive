@@ -2,6 +2,7 @@
 // Türfugen, Kennzeichen) rechnet die Grafikkarte dazu. Eigene Formen, keine echten Marken.
 import * as THREE from '../bibliothek/three.module.min.js';
 import { material } from './gemeinsam.js';
+import { BUSTYPEN, BUS_FRAGMENT, BUS_VERTEX, baueBus } from './busbau.js';
 
 // Im Modell gilt: x = nach links, y = nach oben, z = nach vorn; Nullpunkt auf dem Boden in der Mitte.
 // koerper: [z, Unterkante, Oberkante, halbe Breite]   haus: [z, Dachhöhe]
@@ -85,7 +86,7 @@ export const TYPEN = {
   },
   lkw: { form: 'lkw', laenge: 8.40, breite: 2.50, hoehe: 3.60, achseV: 2.92, achseH: -2.15, rad: .48, radbreit: 1.35, spur: 1.02, masse: 8200, kraft: 210, vmax: 27, traeg: 5.6, zieht: 1.0, eilig: .95 },
   muell: { form: 'muell', laenge: 8.10, breite: 2.50, hoehe: 3.35, achseV: 2.85, achseH: -1.75, rad: .48, radbreit: 1.35, spur: 1.02, masse: 11000, kraft: 210, vmax: 25, traeg: 5.4, zieht: .9, eilig: .8 },
-  bus: { form: 'bus', bus: true, laenge: 11.95, breite: 2.55, hoehe: 3.05, achseV: 3.25, achseH: -2.65, rad: .48, radbreit: 1.3, spur: 1.03, masse: 11500, kraft: 215, vmax: 25, traeg: 11, zieht: 1.0, eilig: .93 },
+  ...BUSTYPEN,
   motorrad: { form: 'motorrad', zweirad: true, laenge: 2.12, breite: .78, hoehe: 1.55, achseV: .74, achseH: -.69, rad: .315, radbreit: .62, spur: 0, masse: 260, kraft: 62, vmax: 64, traeg: .5, zieht: 3.0, eilig: 1.08 },
   roller: { form: 'roller', zweirad: true, laenge: 1.82, breite: .70, hoehe: 1.50, achseV: .64, achseH: -.58, rad: .225, radbreit: .56, spur: 0, masse: 190, kraft: 14, vmax: 24, traeg: .4, zieht: 1.9 },
 };
@@ -111,7 +112,7 @@ function kurve(punkte, spalte) {
 export const T = { BLECH: 0, HAUS: 1, SCHWARZ: 2, RAD: 3, PLASTIK: 4, BLAULICHT: 5, TAXI: 6, SITZ: 7, LACK: 8, METALL: 9, HAUT: 10, JACKE: 11, HAAR: 12, HELM: 13, VISIER: 14, BREMSE: 15, LAMPE: 16, SCHILD: 17, BLINKL: 18, BLINKR: 19, BUS: 20, KABINE: 21, KOFFER: 22, MUELL: 23, HOSE: 24, WARN: 25 };
 
 export class Bau {
-  constructor() { this.p = []; this.t = []; this.i = []; this.u = []; }
+  constructor() { this.p = []; this.t = []; this.i = []; this.u = []; this.n = []; }                  // n: vorgegebene Normalen [Ecke, x, y, z]
   // Gitter aus Reihen gleich vieler Punkte
   gitter(reihen, teil, umdrehen) {
     const s = this.p.length / 3, m = reihen[0].length;
@@ -148,7 +149,7 @@ export class Bau {
   fertig() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('aTeil', new THREE.Float32BufferAttribute(this.t, 1)); g.setAttribute('aUV', new THREE.Float32BufferAttribute(this.u, 2));
-    g.setIndex(this.i); g.computeVertexNormals();
+    g.setIndex(this.i); g.computeVertexNormals(); for (const [i, x, y, z] of this.n) g.attributes.normal.setXYZ(i, x, y, z);
     return g;
   }
 }
@@ -177,12 +178,7 @@ function mensch(b, o, helm, fein) {
 
 // ---------- Fahrzeuge aus Einzelteilen ----------
 const FORMEN = {
-  bus(b, t, fein) {
-    b.rumpf([[-5.975, 1.17, .44, 2.90, .16], [-5.94, 1.235, .38, 2.98, .16], [-5.82, 1.275, .33, 3.045, .16], [-2, 1.275, .32, 3.05, .16], [2, 1.275, .32, 3.05, .16], [5.70, 1.275, .32, 3.05, .16], [5.88, 1.25, .34, 3.02, .17], [5.955, 1.19, .40, 2.95, .18], [5.975, 1.11, .48, 2.86, .20]], T.BUS, fein ? 4 : 1);
-    for (const z of [t.achseV, t.achseH]) radkasten(b, z, t.rad, .72, 1.262, fein);
-    b.kasten(-.85, .85, 3.03, 3.23, -2.2, .4, T.PLASTIK); if (fein) for (const s of [1, -1]) { b.rohr([[s * 1.18, 2.60, 5.86], [s * 1.42, 2.55, 6.14], [s * 1.44, 2.30, 6.16]], .022, T.PLASTIK, 5); b.kasten(s * 1.44 - .10, s * 1.44 + .10, 1.86, 2.28, 6.12, 6.18, T.PLASTIK); }
-    b.viereck([-.26, .52, 5.982], [.26, .52, 5.982], [.26, .63, 5.982], [-.26, .63, 5.982], T.SCHILD); b.viereck([.26, .98, -5.982], [-.26, .98, -5.982], [-.26, 1.09, -5.982], [.26, 1.09, -5.982], T.SCHILD);
-  },
+  bus(b, t, fein) { baueBus(b, t, fein, { radkasten, T }); },
   kabine(b, t, fein) {
     b.rumpf([[2.06, 1.19, .62, 2.90, .10], [2.10, 1.235, .58, 2.97, .12], [3.70, 1.235, .50, 2.98, .12], [3.86, 1.225, .48, 2.90, .12], [4.10, 1.205, .46, 1.86, .10], [4.16, 1.185, .47, 1.58, .10], [4.19, 1.12, .52, 1.48, .10]], T.KABINE, fein ? 3 : 1);
     radkasten(b, t.achseV, t.rad, .68, 1.222, fein);
@@ -291,11 +287,11 @@ export function rad(fein) {
   return b.fertig();                              // Radius 1, wird beim Zeichnen skaliert
 }
 
-const VERTEX = /* glsl */`
+const eckenprogramm = (kopf = '', mitte = '') => /* glsl */`${kopf}
 in float aTeil; in vec2 aUV;
 in vec3 iFarbe; in vec4 iInfo, iMehr;             // iInfo: Bremslicht, Kennzeichen-Nummer, Höhe des Bodens, Licht an;  iMehr: Platz in der Schadensliste, Blinker (1 links, 2 rechts, 3 beide), Blaulicht, Aufschrift (negativ: niemand sitzt drin)
 uniform highp sampler2D tDellen; uniform float uLang;
-out vec3 vWelt, vN, vP, vNo; flat out vec3 vFarbe; flat out vec4 vInfo, vMehr, vZu; flat out float vTeil; out vec2 vUV; out float vDelle;
+out vec3 vWelt, vN, vP, vNo; flat out vec3 vFarbe; flat out vec4 vInfo, vMehr, vZu; flat out float vTeil, vLeer; out vec2 vUV; out float vDelle; out vec3 vBlick;
 void main(){
   vec3 q = position; vDelle = 0.; vZu = vec4(0.);
   if (iMehr.x > .5) {                             // Beulen: jede drückt das Blech in ihrer Nähe nach innen
@@ -308,14 +304,16 @@ void main(){
     vec3 w = sin(position.yzx * 21.) * .6 + sin(position.zxy * 37. + 1.) * .4; q += w * .030 * min(1.4, vDelle) * (aTeil > 9.5 && aTeil < 14.5 ? 0. : 1.);
   }
   if (iMehr.w < -.5 && (aTeil > 9.5 && aTeil < 14.5 && aTeil != 14. || aTeil == 24.)) q = vec3(0., .5, 0.);     // niemand sitzt drin
+  ${mitte}
   mat4 M = modelMatrix * instanceMatrix;
   vec4 w = M * vec4(q, 1.);
-  vWelt = w.xyz; vN = mat3(M) * normal; vP = position; vNo = normal; vFarbe = iFarbe * iFarbe; vInfo = iInfo; vMehr = vec4(iMehr.xyz, iMehr.w < -.5 ? -1. - iMehr.w : iMehr.w); vTeil = aTeil; vUV = aUV;
+  vWelt = w.xyz; vN = mat3(M) * normal; vP = position; vNo = normal; vFarbe = iFarbe * iFarbe; vInfo = iInfo; vMehr = vec4(iMehr.xyz, iMehr.w < -.5 ? -1. - iMehr.w : iMehr.w); vTeil = aTeil; vUV = aUV; vLeer = step(iMehr.w, -.5); vBlick = transpose(mat3(M)) * (w.xyz - cameraPosition);
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
+const VERTEX = eckenprogramm();
 
-const FRAGMENT = /* glsl */`
-in vec3 vWelt, vN, vP, vNo; flat in vec3 vFarbe; flat in vec4 vInfo, vMehr, vZu; flat in float vTeil; in vec2 vUV; in float vDelle;
+const GRUND = /* glsl */`
+in vec3 vWelt, vN, vP, vNo, vBlick; flat in vec3 vFarbe; flat in vec4 vInfo, vMehr, vZu; flat in float vTeil, vLeer; in vec2 vUV; in float vDelle;
 uniform vec4 uMasse;                              // Achse vorn, Achse hinten, Radradius, Länge
 uniform vec4 uLichtV, uLichtH, uTeilung;          // Lichter: Mitte x, y, halbe Größe; Teilung: Tür vorn, Mittelsäule, hintere Säule, Tür hinten
 uniform vec2 uSeite[4]; uniform vec4 uHaus;       // Fensterumriss an der Seite; Haus: Unterkante Fenster, Dachhöhe, halbe Breite unten, oben
@@ -339,25 +337,35 @@ const vec3 schwarz = vec3(.016), ROT = vec3(.30, .008, .010), GLUT = vec3(.95, .
 float blinkt(float links){ return step(.5, fract(uZeit * 1.45)) * (vMehr.y > 2.5 || (vMehr.y > 1.5 ? links < .5 : vMehr.y > .5 && links > .5) ? 1. : 0.); }
 float heil(float nr){ return 1. - step(.5, mod(floor(vZu.y / nr), 2.)); }                          // Lampe noch ganz? 1 vorn links, 2 vorn rechts, 4 hinten links, 8 hinten rechts
 
-void linienbus(vec3 p){
-  float seite = smoothstep(.5, .8, abs(vNo.x)), stirn = smoothstep(.5, .8, abs(vNo.z)), vorn = stirn * step(0., p.z), hinten = stirn - vorn, fy = fwidth(p.y), fz = fwidth(p.z), fx = fwidth(p.x);
-  float schwung = smoothstep(-.03, .03, p.y - .95 - (p.z + 3.4) * .62) * step(p.z, 1.);
-  k = mix(vec3(.74, .75, .74), vFarbe, clamp(schwung + streifen(p.y, fy, .62, .80), 0., 1.)); k = mix(k, vec3(.05), 1. - smoothstep(.40, .43, p.y));
-  float band = streifen(p.y, fy, 1.18, 2.46) * seite, tuer = 0., naht = 0.;
-  k = mix(k, schwarz, band); glas = band * reihe((p.z + .30) / 1.48, fz / 1.48, .025, .975) * streifen(p.y, fy, 1.24, 2.42) * streifen(p.z, fz, -5.6, 5.55);
-  if (p.x < 0.) for (int i = 0; i < 3; i++) { float c = i == 0 ? 4.92 : i == 1 ? .42 : -4.10, w = i == 0 ? .60 : .68; tuer = max(tuer, streifen(p.z, fz, c - w, c + w)); naht = max(naht, max(strich(p.z - c, .022), max(strich(p.z - c - w, .02), strich(p.z - c + w, .02)))); }
-  tuer *= seite * streifen(p.y, fy, .40, 2.46); k = mix(k, schwarz, tuer); glas = mix(glas, streifen(p.y, fy, .52, 2.38), tuer); glas *= 1. - naht * tuer;
-  k *= 1. - .6 * seite * (1. - band) * max(strich(p.y - .60, .004), reihe(p.z / 1.48 + .2, fz / 1.48, 0., .006));
-  // vorn
-  vec2 xy = vec2(abs(p.x), p.y); float s = streifen(xy.x, fx, -1., 1.16) * streifen(p.y, fy, .98, 2.50) * vorn; k = mix(k, schwarz, vorn * streifen(p.y, fy, .92, 2.92) * streifen(xy.x, fx, -1., 1.2)); glas = max(glas, s);
-  vec4 z = schrift(10. + mod(vMehr.w, 5.), vec2((p.x + .92) / 1.84, (p.y - 2.545) / .34)); k += vorn * z.a * vec3(0.); leucht += vorn * z.a * vec3(1.15, .52, .06);
-  float l = rund(xy, vec2(.92, .72), vec2(.17, .080), .05) * vorn; k = mix(k, vec3(.55), l); leucht += l * vInfo.w * vec3(1.2, 1.15, 1.05) * heil(p.x > 0. ? 1. : 2.); leucht += rund(xy, vec2(1.06, .56), vec2(.05, .03), .01) * vorn * blinkt(step(0., p.x)) * ORANGE;
-  k *= 1. - .85 * vorn * rund(xy, vec2(0., .43), vec2(.70, .05), .03);
-  // hinten
-  float h = streifen(xy.x, fx, -1., 1.0) * streifen(p.y, fy, 1.66, 2.42) * hinten; k = mix(k, schwarz, streifen(xy.x, fx, -1., 1.08) * streifen(p.y, fy, 1.58, 2.50) * hinten); glas = max(glas, h);
-  k = mix(k, vec3(.02) * (1. + reihe(p.y / .06, fy / .06, 0., .5)), rund(xy, vec2(0., .70), vec2(.85, .20), .04) * hinten);
-  float r = rund(xy, vec2(1.09, 1.25), vec2(.055, .30), .03) * hinten; k = mix(k, ROT, r); leucht += r * GLUT * (vInfo.x * .95 + .12) * heil(p.x > 0. ? 4. : 8.); leucht += rund(xy, vec2(1.09, 1.68), vec2(.055, .09), .03) * hinten * blinkt(step(0., p.x)) * ORANGE;
-  glanz = mix(1., .3, 1. - smoothstep(.40, .43, p.y));
+`;
+
+const AUTO_FRAGMENT = /* glsl */`
+// Innenraum der Autos: Sitze, Lenkrad, Leute und die Fenster gegenüber. p: Ort auf der Scheibe, d: Blickrichtung (im Auto)
+vec3 drinnen(vec3 p, vec3 d, float fern){
+  float S = uHaus.x, X = mix(uHaus.z, uHaus.w, .4) - .09, zv = max(uSeite[0].x, max(uSeite[1].x, uSeite[2].x)) + .25, zh = min(uSeite[0].x, min(uSeite[2].x, uSeite[3].x)) - .30, dach = uHaus.y - .05;
+  float tx = ((d.x > 0. ? X : -X) - p.x) / d.x, ty = ((d.y > 0. ? dach : .32) - p.y) / d.y, tz = ((d.z > 0. ? zv : zh) - p.z) / d.z, t = max(.0, min(tx, min(ty, tz))); vec3 q = p + d * t, aussen = umgebung(d, .8), c;
+  float ton = fract(vFarbe.r * 7.1 + vFarbe.b * 3.7 + vInfo.y * .31), w = .010 + fern * .05; vec3 stoff = ton < .62 ? vec3(.030, .031, .034) : ton < .82 ? vec3(.095, .092, .088) : vec3(.17, .125, .085);
+  float fenster = smoothstep(S + .015, S + .045, q.y) * smoothstep(dach + .01, dach - .05, q.y); if (t == tx) { float e = 1e3; for (int i = 0; i < 4; i++) e = min(e, linie(q.zy, uSeite[i], uSeite[(i + 1) & 3])); fenster = smoothstep(-.01, .02, e) * (1. - streifen(q.z, .03, uTeilung.y - .05, uTeilung.y + .05)); }
+  if (t == ty) c = d.y > 0. ? vec3(.13, .13, .125) : vec3(.012); else c = mix(stoff * .8 + .01, aussen * .62, fenster * (uArt == 6 || uArt == 8 ? step(uTeilung.y, q.z) : 1.));
+  if (t == tz && d.z > 0. && q.y < S + .05) c = vec3(.016);                  // Armaturenbrett
+  if (fern > .8) return c;
+  float tn = t, z1 = uTeilung.y + .10, z2 = uTeilung.y - .82; bool leer = vLeer > .5, hinten = uArt != 6 && uArt != 8 && uArt != 7 && uArt != 5 && z2 > zh;
+  float r1 = zufall(vec2(vInfo.y, floor(vFarbe.g * 90.))), r2 = zufall(vec2(vInfo.y + 3., floor(vFarbe.r * 90.))); vec3 jacke = r2 < .3 ? vec3(.02, .025, .04) : r2 < .5 ? vec3(.22, .03, .03) : r2 < .7 ? vec3(.30, .30, .28) : r2 < .85 ? vec3(.03, .09, .18) : vec3(.10, .12, .06), haut = vec3(.34, .20, .13), haar = r1 < .6 ? vec3(.03, .02, .012) : vec3(.16, .09, .035);
+  for (int i = 0; i < 6; i++) {                   // 0,1: Sitze von der Seite; 2: Vordersitze von vorn; 3: Rückbank; 4: Lenkrad; 5: Mittelkonsole und Lehnen
+    float s, m = 0.; vec3 f = stoff;
+    if (i < 2) {
+      float x = i == 0 ? .36 : -.36; s = (x - p.x) / d.x; if (s < .01 || s > tn) continue; vec2 r = (p + d * s).zy; for (int j = 0; j < 2; j++) { if (j == 1 && !hinten) break; float z = r.x - (j == 0 ? z1 : z2) + (r.y - S) * .24;
+        m = max(m, rund(vec2(z, r.y), vec2(0., S - .13), vec2(.065, .33), .05)); m = max(m, rund(vec2(z, r.y), vec2(.02, S + .285), vec2(.045, .075), .04)); m = max(m, rund(vec2(r.x - (j == 0 ? z1 : z2), r.y), vec2(.26, S - .42), vec2(.27, .07), .05)); }
+      if (!leer && (i == 0 || r1 < .35)) { vec2 k = r - vec2(z1 + .06, S + .295); float kopf = clamp(.5 - (length(k * vec2(1., .82)) - .098) / w, 0., 1.), leib = rund(r, vec2(z1 + .09, S - .06), vec2(.115, .24), .09), arm = clamp(.5 + (.045 - length(r - vec2(z1 + .10, S + .02) - vec2(.42, -.05) * clamp(dot(r - vec2(z1 + .10, S + .02), vec2(.42, -.05)) / .179, 0., 1.))) / w, 0., 1.);
+        f = mix(f, jacke, max(leib, arm)); f = mix(f, k.y > .03 || k.x < -.045 ? haar : haut, kopf); m = max(m, max(kopf, max(leib, arm))); }
+    } else if (i == 2 || i == 3) {
+      if (i == 3 && !hinten) continue; float z = i == 2 ? z1 : z2; s = (z - p.z) / d.z; if (s < .01 || s > tn) continue; vec2 r = (p + d * s).xy; float ax = i == 2 ? abs(r.x) - .36 : abs(r.x) - .30; m = i == 2 ? rund(vec2(ax, r.y), vec2(0., S - .12), vec2(.235, .32), .10) : rund(vec2(abs(r.x), r.y), vec2(0., S - .14), vec2(.62, .27), .08); m = max(m, rund(vec2(ax, r.y), vec2(0., S + (i == 2 ? .285 : .20)), vec2(.125, .075), .05));
+      if (i == 2 && !leer && (r.x > 0. || r1 < .35)) { vec2 k = vec2(ax, r.y - S - .295); float kopf = clamp(.5 - (length(k * vec2(1., .80)) - .088) / w, 0., 1.), leib = rund(vec2(ax, r.y), vec2(0., S - .10), vec2(.215, .24), .12); f = mix(f, jacke, leib); f = mix(f, d.z > 0. || k.y > .05 ? haar : haut, kopf); m = max(m, max(kopf, leib)); }
+    } else if (i == 4) { s = (z1 + .55 - p.z) / d.z; if (s < .01 || s > tn) continue; vec2 r = (p + d * s).xy - vec2(.36, S + .015); float l = length(r); m = clamp(.5 - (abs(l - .175) - .016) / w, 0., 1.); m = max(m, clamp(.5 - (abs(r.y + .01) - .018) / w, 0., 1.) * step(l, .17)); f = vec3(.010); }
+    else continue;
+    if (m > .02) { c = mix(c, f * 1.15, m * (1. - fern)); if (m > .5) tn = s; }
+  }
+  return c;
 }
 void kabine(vec3 p){
   float seite = smoothstep(.5, .8, abs(vNo.x)), vorn = smoothstep(.35, .6, abs(vNo.z)) * step(3., p.z), fy = fwidth(p.y), fz = fwidth(p.z), fx = fwidth(p.x); vec2 xy = vec2(abs(p.x), p.y);
@@ -383,7 +391,7 @@ void main(){
   k = vFarbe; leucht = vec3(0.); glanz = 1.; glas = 0.; chrom = 0.;
   if (vTeil > 19.5 && vTeil < 23.5) {             // Bus, Lastwagen, Müllwagen
     if (length(yz - vec2(vorn > .5 ? uMasse.x : uMasse.y, uMasse.z)) < uMasse.z + .058 && abs(p.x) > .75) discard;
-    if (vTeil < 20.5) linienbus(p); else if (vTeil < 21.5) kabine(p); else if (vTeil < 22.5) koffer(p, -4.20, 1.94, 1.04, 3.60);
+    if (vTeil < 21.5) kabine(p); else if (vTeil < 22.5) koffer(p, -4.20, 1.94, 1.04, 3.60);
     else { float s = smoothstep(.5, .8, abs(vNo.x)); k *= 1. - .35 * s * reihe(p.z / .78, fwidth(p.z) / .78, 0., .10); vec4 q = schrift(9., vec2((laengs + 1.35) / 3.3, (p.y - 1.95) / .41)) * s; k = mix(k, vec3(.8), q.a); }
   } else if (vTeil > 3.5) {                       // Anbauteile, Fahrer
     int t = int(vTeil + .5); glanz = .25;
@@ -461,6 +469,10 @@ void main(){
       glas = max(glas, sch);
     }
   }
+  vec3 drin = vec3(.012, .016, .017); if (glas > .01 && vTeil < 1.5) { vec3 d = normalize(vBlick); d = sign(d + 1e-5) * max(abs(d), vec3(1e-3)); drin = drinnen(p, d, smoothstep(.012, .06, fwidth(p.y) + fwidth(p.z) * .5)) * (uArt == 7 ? .30 : .42); }
+`;
+
+const ENDE = /* glsl */`
   // Schäden: zerknittertes, zerkratztes Blech, Risse im Glas, Ruß
   if (vMehr.x > .5) {
     vec3 r = vec3(texture(tRauschen, p.yz * 1.7).r, texture(tRauschen, p.xz * 1.9 + .3).r, texture(tRauschen, p.xy * 1.6 + .6).r); float f = min(1.5, vDelle);
@@ -478,24 +490,33 @@ void main(){
   vec3 blech = k * licht + um * F * glanz + SONNENLICHT * glanz * sonne * (pow(max(dot(r, uSonne), 0.), 900.) * 5. + pow(max(dot(r, uSonne), 0.), 60.) * .10);
   blech = mix(blech, k * licht * .35 + um * .75, chrom);
   float Fg = .07 + .93 * pow(1. - nv, 4.);
-  vec3 scheibe = vec3(.012, .016, .017) * (1. + 2. * s) + um * Fg * 1.1 + SONNENLICHT * sonne * pow(max(dot(r, uSonne), 0.), 1500.) * 6.;
+  vec3 scheibe = drin * (.55 + .45 * offen) + um * Fg * 1.1 + SONNENLICHT * sonne * pow(max(dot(r, uSonne), 0.), 1500.) * 6.;
   bild = ausgabe(dunst(mix(blech, scheibe, glas) + leucht, vWelt));
 }`;
 
+const FRAGMENT = GRUND + AUTO_FRAGMENT + ENDE;
+
 const FRAGMENT_RAD = /* glsl */`
 in vec3 vWelt, vN, vP, vNo; flat in vec3 vFarbe; flat in vec4 vInfo, vMehr, vZu; flat in float vTeil; in vec2 vUV; in float vDelle;
+float strich(float d, float b){ float w = max(fwidth(d), 1e-4); return streifen(d, w, -b, b); }
 void main(){
   vec3 n = normalize(vN), v = normalize(cameraPosition - vWelt);
   float r = length(vP.yz), w = atan(vP.y, vP.z), fr = fwidth(r);
-  float felge = streifen(r, fr, -1., .665) * step(0., vP.x);
-  float zahl = vMehr.y < .5 ? 5. : vMehr.y < 1.5 ? 10. : 3., sp = abs(fract(w / 6.2831853 * zahl + .5) - .5) * 6.2831853 / zahl * r;    // Abstand zur nächsten Speiche
-  float spei = streifen(sp, max(fwidth(sp), .004), -1., (.085 + .05 * (1. - r)) * (vMehr.y > .5 && vMehr.y < 1.5 ? .55 : 1.)), ring = streifen(r, fr, .60, .665) + streifen(r, fr, -1., .17);
-  vec3 k = mix(vec3(.013), mix(vec3(.008), vec3(.42, .43, .45), clamp(max(spei * streifen(r, fr, .1, .63), ring), 0., 1.)), felge);
-  k *= 1. + (1. - felge) * step(.93, r) * .8 * reihe(w * 9., max(fwidth(w * 9.), .001), 0., .3);
+  float felge = streifen(r, fr, -1., .665) * step(0., vP.x), art = vMehr.y, W = w / 6.2831853; vec3 k = vec3(.013); float metall = 0.;
+  k *= 1. + step(.93, r) * .8 * reihe(w * 9., max(fwidth(w * 9.), .001), 0., .3) + .5 * strich(r - .80, .006);                                        // Reifen mit Profil
+  if (art > 1.5) {                                // Lastwagen und Busse: helle Stahlfelge mit runden Löchern, Nabe mit Schrauben
+    float n = 10., a = (fract(W * n + .5) - .5) * 6.2831853 / n * r, loch = clamp(.5 - (length(vec2(a, r - .455)) - .062) / max(fr, .004), 0., 1.), b = (fract(W * n) - .5) * 6.2831853 / n * r, mutter = clamp(.5 - (length(vec2(b, r - .255)) - .024) / max(fr, .004), 0., 1.);
+    vec3 f = vec3(.30, .31, .32) * (1. - .35 * strich(r - .60, .012)) * (1. - .45 * strich(r - .33, .010)); f = mix(f, vec3(.006), loch); f = mix(f, vec3(.44), mutter); f = mix(f, vec3(.10, .10, .105), streifen(r, fr, -1., .165)); f = mix(f, vec3(.34), streifen(r, fr, .125, .165)); k = mix(k, f, felge); metall = felge * (1. - loch) * .5;
+  } else {                                        // Leichtmetall: fünf Doppelspeichen oder zehn schmale, dahinter Bremsscheibe und Sattel
+    float n = art < .5 ? 5. : 10., a = (fract(W * n + .5) - .5) * 6.2831853 / n * r, breit = (art < .5 ? .052 : .030) + .035 * (1. - r), sp = art < .5 ? abs(abs(a) - .062 * smoothstep(.1, .6, r)) : abs(a), sw = max(fwidth(a) < .3 ? fwidth(a) : .01, .004), s = clamp(.5 - (sp - breit * .62) / sw, 0., 1.) * streifen(r, fr, .10, .625);
+    float horn = streifen(r, fr, .612, .665), nabe = streifen(r, fr, -1., .165); vec3 tief = mix(vec3(.006), vec3(.13, .125, .12) * (.8 + .2 * sin(r * 260.) * clamp(1. - fr * 90., 0., 1.)), streifen(r, fr, .20, .50)); tief = mix(tief, vec3(.24, .022, .015) * (art > .5 ? 1. : .12), streifen(r, fr, .34, .56) * streifen(abs(vP.z + .45), fwidth(vP.z), -1., .13) * step(abs(vP.y), .30) * 0.);
+    vec3 alu = (art < .5 ? vec3(.42, .43, .45) : vec3(.20, .205, .215)) * (1. - .30 * smoothstep(0., breit, sp) * step(r, .60)); float schr = clamp(.5 - (length(vec2((fract(W * 5. + .5) - .5) * 1.2566 * r, r - .115)) - .016) / max(fr, .004), 0., 1.);
+    vec3 f = mix(tief, alu, max(s, max(horn, nabe))); f = mix(f, vec3(.05), max(schr, strich(r - .062, .006))); k = mix(k, f, felge); metall = felge * max(s, max(horn, nabe));
+  }
   vec2 lk = lichtkarte(vec2(vWelt.x, -vWelt.z));
   float ueber = vWelt.y - vInfo.z, sonne = sonnig(vWelt, uSonne, smoothstep(-.6, .6, ueber - lk.x)), s = max(dot(n, uSonne), 0.) * sonne;
   vec3 c = k * (SONNENLICHT * s + (HIMMELSLICHT * (.6 + .4 * n.y) + .12) * mix(.55, 1., lk.y) * (.45 + .55 * smoothstep(0., .5, ueber)));
-  c += felge * max(spei, ring) * himmelsfarbe(reflect(-v, n)) * .12;
+  c += metall * himmelsfarbe(reflect(-v, n)) * .14;
   bild = ausgabe(dunst(c, vWelt));
 }`;
 
@@ -529,6 +550,9 @@ let gemeinsamSchild = null, gemeinsamSchrift = null;
 export function autoMaterial(typ) {
   const t = TYPEN[typ], V = (a) => new THREE.Vector4(...a), leer = [0, 0, 0, 0], seite = t.seite || [[0, 1], [0, 1], [0, 1], [0, 1]];
   gemeinsamSchild ||= schilder(); gemeinsamSchrift ||= aufschriften(); dellenBild.needsUpdate = true;
+  if (t.bus) return material(eckenprogramm('uniform float uGelenk;\n', BUS_VERTEX), GRUND + BUS_FRAGMENT + ENDE, { side: THREE.DoubleSide, uniforms: {
+    uMasse: { value: V([t.achseV, t.achseH, t.rad, t.laenge]) }, uKasten: { value: V([-t.laenge / 2, t.laenge / 2, t.art, t.hoehe]) }, uTuer: { value: V(t.tueren) }, uGelenk: { value: t.deichsel || 0 },
+    tSchild: { value: gemeinsamSchild }, tSchrift: { value: gemeinsamSchrift }, tDellen: { value: dellenBild }, uLang: { value: t.laenge } } });
   const hoch = { suv: [.55, .84, .56, .42], pickup: [.60, .74, .62, .44], transporter: [.44, .62, .45, .34], kastenwagen: [.50, .64, .56, .42], rettung: [.50, .64, .56, .36], super: [.30, .50, .24, .20], sport: [.34, .56, .33, .25] }[typ] || [.41, .60, .41, .30];
   return material(VERTEX, FRAGMENT, { side: THREE.DoubleSide, uniforms: {
     uMasse: { value: V([t.achseV, t.achseH, t.rad, t.laenge]) }, uLichtV: { value: V(t.lichtV || leer) }, uLichtH: { value: V(t.lichtH || leer) }, uTeilung: { value: V(t.koerper ? [t.tuerV, t.b, t.c, t.tuerH] : leer) },

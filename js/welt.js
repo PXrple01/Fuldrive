@@ -13,6 +13,7 @@ import { Bruecken } from './bruecken.js';
 import { baueMauern } from './mauern.js';
 import { baueMarkierung } from './markierung.js';
 import { Hindernisse } from './hindernisse.js';
+import { baueZob, ort } from './zob.js';
 import { baueHimmel, baueRauschen } from './himmel.js';
 import { Fuhrpark } from './auto.js';
 import { Figur } from './figur.js';
@@ -58,15 +59,17 @@ export class Welt {
     this.haeuser = baueHaeuser(haeuser, fassaden, lagen); this.anbauten = new Anbauten(lagen, this.handy ? 80 : 130);
     this.baeume = new Baeume(baeume);
     this.bruecken = new Bruecken(bruecken, textur(bb, { schaerfe: a }), (x, y) => this.boden.hoehe(x, y), this.netz.kanten);
-    const wand = baueMauern(mauern, lagen);
-    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.anbauten.gruppe, this.bruecken.gruppe, wand.gruppe, this.baeume.gruppe);
-    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse.concat(wand.hindernisse), this.baeume);
+    const wand = baueMauern(mauern, lagen), zob = this.zob = baueZob(lagen, (x, y) => this.boden.hoehe(x, y), karte);
+    this.szene.add(baueHimmel(), this.boden.gruppe, this.haeuser, this.anbauten.gruppe, this.bruecken.gruppe, wand.gruppe, zob.gruppe, this.baeume.gruppe);
+    this.hindernisse = new Hindernisse(haeuser, this.bruecken.hindernisse.concat(wand.hindernisse, zob.hindernisse), this.baeume);
     this.artLesen(ba); this.kartenBild = karte;
     this.fuhrpark = new Fuhrpark(this); this.fuhrpark.parken(this.netz, farbe.plaetze);
+    // Wartende Busse in den schrägen Parkbuchten am ZOB
+    for (const [k, typ, ton, schrift] of [[1, 'bus', [.36, .76, .20], 1], [2, 'ueberland', [.76, .78, .81], 2], [4, 'bus', [.90, .91, .90], 0], [6, 'bus', [.90, .91, .90], 4]]) { const [x, y] = ort(17.5 + 8.05 * k, 20.0), a = this.fuhrpark.neu(typ, ton, x, -y, -.0697, 1e9, true); a.aufschrift = schrift; }
     this.figur = new Figur(figur, textur(bf, { schaerfe: a })); this.figurSchatten = new FigurSchatten(this.figur);
     this.szene.add(this.fuhrpark.gruppe, this.figur.netz, this.figurSchatten.netz);
     const s = this.sonnenschatten = new Sonnenschatten(this.renderer, this.handy);
-    for (const g of [this.haeuser, this.bruecken.gruppe, wand.gruppe]) g.traverse((n) => { if (n.isMesh && !n.material.alphaToCoverage && !n.userData.fern) s.dazu(n, null, n.userData.saum ? [1] : [1, 2]); });
+    for (const g of [this.haeuser, this.bruecken.gruppe, wand.gruppe, zob.gruppe]) g.traverse((n) => { if (n.isMesh && !n.material.alphaToCoverage && !n.userData.fern && !n.userData.ohneSchatten) s.dazu(n, null, n.userData.saum ? [1] : [1, 2]); });
     this.baeume.wirfSchatten(s); this.anbauten.wirfSchatten(s);
     this.kacheln = new Fernbild(this.renderer, pakete, this.handy ? 9 : 20, this.handy ? 700 : 1300);
   }

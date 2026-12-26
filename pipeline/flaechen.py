@@ -16,7 +16,7 @@ from gebiet import *
 from bodenbild import ausschnitt
 from material import M, NAMEN
 from osm import FAHRBAR, alles, um
-import json, verkehr
+import json, verkehr, zob
 
 BLOCK, KACHEL, UEBER = 400, 100, 22                  # Rechenblock, Kachel und Überstand, damit an den Rändern alles zusammenpasst
 G = .01                                              # Genauigkeit 1 cm
@@ -336,6 +336,7 @@ def rechne(a):
     bord = pol(schnitt(bord_aussen, neben)); rinne = pol(schnitt(ohne(fahr, fahr.buffer(-.30, join_style="mitre", mitre_limit=2)), bord.buffer(.5)))
     # Fahrbahn je Straße (eigene Farbe, eigener Belag)
     k = D["mauer_baum"].query(B); mauer = pol(ohne(un([D["mauer"][i] for i in k]), haus)) if len(k) else Polygon(); dazu(mauer, M["beton"], "mauer")
+    if B.intersects(zob.BEREICH): S += [q for q in ZOB if q[0].intersects(B)]
     for g, mat, rang, art, t in insel: dazu(pol(ohne(g, bord_aussen)), mat or M["pflaster"], "insel")
     dazu(bord, M["bord"], "bord"); dazu(rinne, M["rinne"], "rinne", tief=1)
     for g, mat, rang, art, t in sorted((q for q in osmf if q[2] >= 40 and q[3] != "insel"), key=lambda q: -q[2]): dazu(g, mat, art, t=t)
@@ -454,11 +455,12 @@ def zerlege(S, inf):
     v0 = shapely.get_num_coordinates(neu).sum()
     try: neu = shapely.coverage_simplify(neu, .035)
     except Exception as e: print("coverage_simplify", e)
-    return dict(form=neu, mat=mat[erst], art=art[erst], winkel=winkel[erst], kachel=kachel[erst], flur=flur[erst], schicht=nr[erst], S=[(s[1], s[2], {k_: v for k_, v in s[3].items() if k_ in ("k", "tief", "t")}) for s in S], ecken=(int(v0), int(shapely.get_num_coordinates(neu).sum())), maschen=len(f))
+    return dict(form=neu, mat=mat[erst], art=art[erst], winkel=winkel[erst], kachel=kachel[erst], flur=flur[erst], schicht=nr[erst], S=[(s[1], s[2], {k_: v for k_, v in s[3].items() if k_ in ("k", "tief", "t", "farbe")}) for s in S], ecken=(int(v0), int(shapely.get_num_coordinates(neu).sum())), maschen=len(f))
 
 
 BELAG_K = {}
 D = RA = None
+ZOB = zob.schichten()
 
 
 def belaege():

@@ -287,8 +287,10 @@ def bilder():
 
 def main():
     N, K, F = (pickle.load(open(ZWISCHEN / n, "rb")) for n in ("netz.pkl", "strassenrand.pkl", "fahrbahnen.pkl")); B = fahrbahnen(N, K, F); print(len(linien), "Linien,", len(zeichen), "Zeichen"); parken(B); bilder()
-    try: import zob; zob.markierung(linie, setze)
-    except ImportError: pass
+    # Der Busbahnhof ist von Hand nachgemessen: dort zählt nur, was in zob.py steht
+    import zob
+    for l, k in ((linien, lambda q: ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2)), (zeichen, lambda q: q[:2]), (stell, lambda q: q[:2])): p = np.array([k(q) for q in l], float); w = shapely.contains_xy(zob.BEREICH, p[:, 0], p[:, 1]); l[:] = [q for q, d in zip(l, w) if not d]
+    zob.markierung(linie, setze)
     L, S = np.array(linien, float), np.array(zeichen, float); m = np.array(MITTE); L[:, :2] -= m; L[:, 2:4] -= m; S[:, :2] -= m; pickle.dump(dict(linien=L, zeichen=S), open(ZWISCHEN / "markierung.pkl", "wb"))
     T = np.array(stell, float).reshape(-1, 6); T[:, :2] -= m; json.dump(T.round(3).tolist(), open(ZWISCHEN / "stellplaetze.json", "w"))
     o = np.lexsort((L[:, 0] // 100, L[:, 1] // 100)); L = L[o]; o = np.lexsort((S[:, 0] // 100, S[:, 1] // 100)); S = S[o]; a = np.round(L[:, :4] * 100).astype(np.int32); d = lambda v: np.diff(v, prepend=0).astype(np.int32)

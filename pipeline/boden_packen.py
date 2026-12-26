@@ -76,7 +76,8 @@ def farben():
     for a, (bs, mat, art, flur) in info.items():
         r = lade(a); mat = mat.copy(); n = len(mat); modus = np.array([GRUPPE.get(m, EIGEN) for m in mat]); farbe = STANDARD[mat].copy(); eigen = F[bs + 1:bs + 1 + n]; ort = shapely.get_coordinates(shapely.point_on_surface(r["form"])); feld = fest[np.clip((OBEN - ort[:, 1]).astype(int), 0, HOCH - 1), np.clip((ort[:, 0] - LINKS).astype(int), 0, BREIT - 1)].astype(np.float32); z = np.random.default_rng(a[0] * 100 + a[1])
         for k in range(n):
-            m, q = mat[k], art[k]; name = NAMEN[m]
+            m, q = mat[k], art[k]; name = NAMEN[m]; fest_ = r["S"][r["schicht"][k]][2].get("farbe")
+            if fest_: farbe[k], modus[k] = fest_, EIGEN; continue
             if q in ("hof", "gewerbe", "bahnhof") and name != "schotter" and name != "split":
                 c = H[flur[k]] if flur[k] >= 0 else np.zeros(4); c = c[:3] if c[3] > 8 else feld[k]; mat[k], farbe[k] = hofbelag(c, int(flur[k]), q); modus[k] = EIGEN
             elif q in ("gehflaeche", "insel") and m == 0: mat[k] = M["pflaster"]; modus[k] = FEST

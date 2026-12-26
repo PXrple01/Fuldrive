@@ -8,7 +8,8 @@ const klemme = (v, a, b) => Math.max(a, Math.min(b, v));
 const RANG = [0, .10, .45, .9, 2.4, 4, 5, 5];     // wie beliebt ist eine Straße?
 // Wer fährt hier herum? [Typ, Häufigkeit in kleinen Straßen, auf großen Straßen]
 const MISCHUNG = [['kompakt', 26, 20], ['kleinwagen', 16, 10], ['limousine', 12, 14], ['kombi', 18, 17], ['suv', 14, 13], ['transporter', 4, 5], ['kastenwagen', 4, 5], ['pickup', 1.5, 1.5], ['sport', 2, 3], ['super', .5, .9], ['cabrio', 2, 2],
-  ['motorrad', 2, 3.2], ['roller', 2.6, 1.6], ['taxi', 1.6, 2.4], ['polizei', .7, 1.2], ['rettung', .2, .8], ['muell', .7, .6], ['lkw', 0, 3.4], ['bus', 0, 3.6]];
+  ['motorrad', 2, 3.2], ['roller', 2.6, 1.6], ['taxi', 1.6, 2.4], ['polizei', .7, 1.2], ['rettung', .2, .8], ['muell', .7, .6], ['lkw', 0, 3.4], ['bus', 0, 1.8], ['gelenkbus', 0, 1.2], ['ueberland', 0, .8]];
+const BUSSE = ['bus', 'bus', 'bus', 'gelenkbus', 'gelenkbus', 'gelenkbus', 'ueberland'];                    // was am Busbahnhof fährt
 
 // Wie lange dauert es, d Meter zu fahren, wenn man v schnell ist und bis vmax beschleunigt?
 const fahrzeit = (d, v, a = 1.8, vmax = 9) => { if (d <= 0) return 0; if (v >= vmax) return d / v; const db = (vmax * vmax - v * v) / (2 * a); return d < db ? (Math.sqrt(v * v + 2 * a * d) - v) / a : (vmax - v) / a + (d - db) / vmax; };
@@ -16,8 +17,8 @@ const fahrzeit = (d, v, a = 1.8, vmax = 9) => { if (d <= 0) return 0; if (v >= v
 export class Fahrer {
   constructor(verkehr, auto) {
     Object.assign(this, { verkehr, netz: verkehr.netz, auto, zustand: 'faehrt', v: 0, a: 0, s: 0, uhr: Math.random() * HALT, steht: 0, wartet: 0, hupt: 0, verdeckt: 0 });
-    auto.fahrer = this; const t = auto.t; this.L = t.achseV - t.achseH; this.nase = t.laenge / 2 - t.achseV; this.heck = t.laenge / 2 + t.achseV;     // Abstand Vorderachse – Nase und Vorderachse – Heck
-    this.schnell = (t.eilig || 1) * zufall(1.08, .92); this.beschl = t.zieht || 1.9; this.folge = zufall(1.5, .95); this.geduld = zufall(7, 3.5); this.gross = t.laenge > 6;
+    auto.fahrer = this; const t = auto.t; this.L = t.achseV - t.achseH; this.nase = t.laenge / 2 - t.achseV; this.heck = (t.gesamt || t.laenge) - this.nase;     // Abstand Vorderachse – Nase und Vorderachse – Heck
+    this.schnell = (t.eilig || 1) * zufall(1.08, .92); this.beschl = t.zieht || 1.9; this.folge = zufall(1.5, .95); this.geduld = zufall(7, 3.5); this.gross = t.laenge > 6; this.ganz = t.gesamt || t.laenge;
     this.px = []; this.py = []; this.pv = []; this.p0 = 0; this.lang = 0; this.ereignisse = []; this.offen = -1; this.letzte = null; this.halb = t.breite / 2;
   }
 
@@ -151,7 +152,7 @@ export class Fahrer {
       if (!beste || s < beste.s) beste = { s, v: vx * tx + vy * ty, auto, mensch };
     };
     for (const a of this.verkehr.rollende) {
-      if (a === this.auto) continue; const dx = a.x - mx, dy = -a.z - my; if (dx * dx + dy * dy > (weit + 14) ** 2 || Math.abs(a.y - this.auto.y) > 3.2) continue;
+      if (a === this.auto || a === this.auto.wagen) continue; const dx = a.x - mx, dy = -a.z - my; if (dx * dx + dy * dy > (weit + 14) ** 2 || Math.abs(a.y - this.auto.y) > 3.2) continue;
       const S = Math.sin(a.kurs), C = -Math.cos(a.kurs), r = a.t.breite / 2, l = a.t.laenge / 2 - r, f = a.fahrer, h = this.auto, gegen = S * Math.sin(h.kurs) + C * -Math.cos(h.kurs), luft = f && f.zustand === 'faehrt' ? (gegen < -.6 ? -.02 : .2) : .3, n = Math.max(3, Math.ceil(l / 1.2));
       for (let i = 0; i < n; i++) { const o = l * (1 - 2 * i / (n - 1)); pruefe(a.x + S * o, -a.z + C * o, r, luft, a.vx, -a.vz, a); }
     }
@@ -174,7 +175,7 @@ export class Fahrer {
     return kreuz > 0;                                                                                                // rechts vor links
   }
   darfRein(e, nr, tiefe = 0) {
-    if (!tiefe) this.kette = []; const n = this.netz, nase = this.s + this.nase, l = this.auto.t.laenge, v = this.vorn;
+    if (!tiefe) this.kette = []; const n = this.netz, nase = this.s + this.nase, l = this.ganz, v = this.vorn;
     if (v && v.s > e.s0 - 1 && v.s - e.s1 < l + 1.6 && v.v < 2.2) return false;                                      // hinter der Kreuzung ist kein Platz
     const zeitRein = fahrzeit(e.s0 - nase, this.v), zeitRaus = fahrzeit(e.s1 - nase + l, this.v, this.beschl, 8);
     for (const o of n.naht[e.k] || []) {
@@ -191,7 +192,7 @@ export class Fahrer {
 
   // Um etwas herumfahren, das länger im Weg steht: Strecke weich nach links verschieben, wenn dort niemand kommt
   weiche(vorn) {
-    if (this.ausgewichen > this.verkehr.zeit) return; this.ausgewichen = this.verkehr.zeit + 2.5; const { px, py, p0 } = this, a = Math.max(1, Math.floor(this.s - p0)), sperre = Math.round(vorn.s - p0), lang = vorn.auto ? Math.ceil(vorn.auto.t.laenge) : 2;
+    if (this.ausgewichen > this.verkehr.zeit) return; this.ausgewichen = this.verkehr.zeit + 2.5; const { px, py, p0 } = this, a = Math.max(1, Math.floor(this.s - p0)), sperre = Math.round(vorn.s - p0), lang = vorn.auto ? Math.ceil(vorn.auto.t.gesamt || vorn.auto.t.laenge) : 2;
     for (const o of [2.2, 2.9, -2.0]) {
       const von = a + 1, voll = Math.max(von + 5, sperre - 1), zu = sperre + lang + 2, bis = zu + 9; if (bis > px.length - 6) { this.verlaengere(); if (bis > px.length - 6) return; }
       const X = px.slice(), Y = py.slice(), nx = [], ny = []; for (let i = von; i <= bis; i++) { const tx = px[i + 1] - px[i - 1], ty = py[i + 1] - py[i - 1], l = Math.hypot(tx, ty) || 1; nx.push(-ty / l); ny.push(tx / l); }
@@ -213,7 +214,7 @@ export class Fahrer {
     a.x = p.x - dx * t.achseV; a.z = -(p.y - dy * t.achseV); a.kurs = kurs; a.vx = dx * this.v; a.vz = -dy * this.v; a.dreh = klemme(dreh, -2, 2);
     const vor = Math.atan2(w.x - p.x, -(w.y - p.y)), soll = klemme(Math.atan2(Math.sin(vor - kurs), Math.cos(vor - kurs)), -.6, .6), f = Math.min(1, dt * 8); a.lenk += (soll - a.lenk) * (dt ? f : 1); a.radweg += this.v * dt / t.rad;
     a.bremst = this.a < -.7 || this.v < .1 && this.grund ? 1 : 0; a.wipp += (klemme(-this.a * .0065, -.05, .05) - a.wipp) * f; a.wank += (klemme(this.v * a.dreh * .0075, -.06, .06) - a.wank) * f; a.gas = Math.max(0, this.a / this.beschl);
-    if (dt) a.aufBoden(dt, this.verkehr.stadt);
+    if (dt) a.aufBoden(dt, this.verkehr.stadt); if (a.wagen) { a.wagen.folge(dt, this.verkehr.stadt); this.verkehr.fuhrpark.umziehen(a.wagen); }
   }
 }
 
@@ -228,10 +229,10 @@ export class Verkehr {
   neues(mx, my, innen, aussen, blick) {
     const w = zufall(6.2832), R = Math.sqrt(zufall(aussen * aussen, innen * innen)), x = mx + Math.sin(w) * R, y = my + Math.cos(w) * R, n = this.netz;
     const g = n.strasseBei(x, y, 1, (e) => e.npc || e.nurBus); if (!g || g.mitte > 60 || g.e.lang < 14) return null; const e = g.e; if (Math.random() > (e.nurBus ? .5 : [0, .12, .3, .5, 1, 1, 1, 1][e.rang])) return null;
-    const r = !e.vor || e.rueck && Math.random() < .5 ? 1 : 0, id = e.nr * 2 + r, typ = e.nurBus ? 'bus' : this.typFuer(e), p = {}; const t = this.fuhrpark.typ(typ); if (e.nurBus && !this.fuhrpark.kennt('bus')) return null;
-    const s = zufall(e.lang - e.rand[1 - r] - 3, e.rand[r] + t.laenge + 1); if (e.lang < t.laenge + e.rand[0] + e.rand[1] + 5) return null; n.punkt(e, r, s, p); const d = Math.hypot(p.x - mx, p.y - my); if (d < innen || d > aussen + 20) return null;
+    const r = !e.vor || e.rueck && Math.random() < .5 ? 1 : 0, id = e.nr * 2 + r, typ = e.nurBus ? BUSSE[Math.floor(Math.random() * BUSSE.length)] : this.typFuer(e), p = {}; const t = this.fuhrpark.typ(typ), ganz = t.gesamt || t.laenge; if (e.nurBus && !this.fuhrpark.kennt('bus')) return null;
+    const s = zufall(e.lang - e.rand[1 - r] - 3, e.rand[r] + ganz + 1); if (e.lang < ganz + e.rand[0] + e.rand[1] + 5) return null; n.punkt(e, r, s, p); const d = Math.hypot(p.x - mx, p.y - my); if (d < innen || d > aussen + 20) return null;
     if (blick) { const vx = p.x - blick.x, vy = p.y - blick.y, l = Math.hypot(vx, vy); if (l < 90 || (l < 330 && (vx * blick.dx + vy * blick.dy) / l > .35)) { const h = this.stadt.hoehe(p.x, -p.y) + 1.2; if (l < 60 || this.stadt.hindernisse.frei(blick.x, blick.y, blick.h, p.x, p.y, h) >= 1) return null; } }
-    for (const a of this.rollende) { const q = Math.hypot(a.x - p.x, -a.z - p.y); if (q < 13 + (a.t.laenge + t.laenge) / 2) return null; }
+    for (const a of this.rollende) { const q = Math.hypot(a.x - p.x, -a.z - p.y); if (q < 13 + (a.t.laenge + ganz * 1.2) / 2) return null; }
     const a = this.fuhrpark.neu(typ, this.farbe(typ), p.x, -p.y, 0, e.merkmal & 1 ? 1e9 : this.stadt.hoehe(p.x, -p.y)), f = new Fahrer(this, a); a.licht = 0;
     f.beginne(id, s - e.rand[r]); if (e.nurBus) f.v = 0; a.y = e.merkmal & 1 ? this.stadt.untergrund(a.x, a.z, 1e9) : this.stadt.hoehe(a.x, a.z); a.aufBoden(1, this.stadt); a.vy = 0; this.fuhrpark.umziehen(a);
     this.fahrer.push(f); this.rollende.push(a); return f;
@@ -242,7 +243,7 @@ export class Verkehr {
   fuelle(x, y) { for (const f of [...this.fahrer]) this.entferne(f); this.sammle(null); for (let i = 0; i < this.soll * 40 && this.fahrer.length < this.soll; i++) this.neues(x, y, 14, 300, null); this.vorlauf(); }
   vorlauf() { for (let i = 0; i < 40; i++) { this.zeit += .1; for (const f of this.fahrer) f.schritt(.1); } }
 
-  sammle(eigenes) { const l = this.rollende; l.length = 0; for (const f of this.fahrer) l.push(f.auto); for (const a of this.fuhrpark.lose) if (!a.fahrer) l.push(a); if (eigenes && !l.includes(eigenes)) l.push(eigenes); }
+  sammle(eigenes) { const l = this.rollende; l.length = 0; const dazu = (a) => { l.push(a); if (a.wagen) l.push(a.wagen); }; for (const f of this.fahrer) dazu(f.auto); for (const a of this.fuhrpark.lose) if (!a.fahrer) dazu(a); if (eigenes && !l.includes(eigenes)) dazu(eigenes); }
 
   // blick: Kamera und Tempo des Spielers { x, y, h, dx, dy, vx, vy }
   schritt(dt, eigenes, blick) {

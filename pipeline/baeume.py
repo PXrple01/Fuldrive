@@ -11,6 +11,7 @@ from skimage.segmentation import watershed
 from gebiet import ZWISCHEN, WEB, MITTE, LINKS, RECHTS, UNTEN, OBEN, BREIT, HOCH, RAND, BLOCK
 from bodenbild import entwickeln
 from licht import uebersicht
+import zob
 from packen import schreibe
 
 
@@ -92,6 +93,10 @@ if __name__ == "__main__":
     x, y = ux - LINKS + RAND - 0.5, OBEN + RAND - uy - 0.5
     innen = bleibt & (ux > LINKS) & (ux < RECHTS) & (uy > UNTEN) & (uy < OBEN)
     ux, uy, h, radius, farbe, mittel, x, y = (v[innen] for v in (ux, uy, h, radius, farbe, mittel, x, y))
+    # die beiden Büsche auf den Inseln am Busbahnhof fehlen in den Höhendaten
+    b = np.array([zob.ort(*q) for q in ((4.9, 20.4), (86.8, 20.4))]); weg = shapely.dwithin(shapely.points(np.c_[ux, uy]), shapely.MultiPoint(b), 4)
+    ux, uy, h, radius, farbe, mittel = (np.r_[v[~weg], w] for v, w in ((ux, b[:, 0]), (uy, b[:, 1]), (h, [3.3, 3.5]), (radius, [2.9, 3.0]), (farbe, [[62, 84, 44]] * 2), (mittel, [2.9, 3.1])))
+    x, y = ux - LINKS + RAND - 0.5, OBEN + RAND - uy - 0.5
     z = dgm[y.astype(int), x.astype(int)]
     spitz = np.clip((h - mittel) / h, 0, 1)                      # hoher Wert = kegelförmig (Nadelbaum)
     nadel = (spitz > 0.36) & (h > 7) & (h / radius > 3.2) & (farbe.sum(1) < 250)

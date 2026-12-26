@@ -577,8 +577,11 @@ def baue(nummern):
         ursprung = np.array([LINKS + (bx + 0.5) * BLOCK, UNTEN + (by + 0.5) * BLOCK, Z0])
         beide = bloecke[bx, by]
 
+        versenkt = "Busbahnhof" in (h["name"] or "")     # das Glasdach baut web/js/zob.js; die alte Platte verschwindet tief unter der Erde (die Nummern der Wände bleiben gleich)
+
         def fuege(punkte, dreiecke, eintrag, teil="haupt"):
             ziel = beide[teil]
+            if versenkt: punkte = np.asarray(punkte) - (0, 0, 60); eintrag = [*eintrag[:2], (int(eintrag[2]) - 60 * MASS) & 65535, *eintrag[3:]]
             q = np.round((punkte - ursprung) * MASS).astype(int)
             assert abs(q).max() < 32768, (h["id"], q)
             ziel["xyz"].append(q.astype(np.int16)); ziel["zahl"].append(len(q))
