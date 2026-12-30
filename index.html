@@ -2,6 +2,14 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+  <script data-room-arrival>
+    if (new URLSearchParams(location.search).get('from') === 'room01') {
+      const arrival = document.createElement('script')
+      arrival.dataset.room = "drive"
+      arrival.src = '/Watchweb/purpleos/entry.js'
+      document.head.append(arrival)
+    }
+  </script>
 <title>Fulda 3D</title>
 <meta name="claude:search" content="Browserspiel in einer 3D-Nachbildung der Stadt Fulda. Man läuft als Figur durch echte Straßen, steigt in geparkte Autos ein, fährt herum und setzt Ziele auf einem Stadtplan mit Navi. Helles Tageslicht, Häuser und Gelände aus amtlichen Daten, Anzeigen im Stil deutscher Straßenschilder. Auch: Open-World-Spiel, Stadt-Simulator, Fahrspiel, 3D-Karte.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
